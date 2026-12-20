@@ -1,0 +1,1341 @@
+/* TenderRadar design tokens — identical to the prototype (tenderradar-mock) */
+:root {
+  --bg: #080d18;
+  --bg-2: #0e1626;
+  --card: #121d30;
+  --elev: #17243a;
+  --accent: #477bff;
+  --accent-2: #16d6a2;
+  --hi: #8b9eff;
+  --text: #f5f7ff;
+  --muted: #94a3b8;
+  --border: rgba(148, 163, 184, 0.14);
+  --border-2: rgba(148, 163, 184, 0.22);
+  --sans: 'Inter', 'Geist', 'Manrope', ui-sans-serif, system-ui, -apple-system,
+    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(900px 420px at 12% -8%, rgba(71, 123, 255, 0.16), transparent 70%),
+    radial-gradient(700px 380px at 92% 4%, rgba(22, 214, 162, 0.1), transparent 70%);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 24px 80px;
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 34px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  letter-spacing: -0.028em;
+  font-size: 16px;
+}
+
+.mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, rgba(71, 123, 255, 0.35), rgba(139, 158, 255, 0.12));
+  border: 1px solid rgba(71, 123, 255, 0.35);
+  box-shadow: 0 6px 18px -8px rgba(71, 123, 255, 0.8);
+}
+
+.mark span {
+  width: 9px;
+  height: 9px;
+  border-radius: 99px;
+  background: var(--accent-2);
+  box-shadow: 0 0 0 4px rgba(22, 214, 162, 0.18);
+}
+
+.tag {
+  font-size: 11px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  padding: 3px 9px;
+}
+
+.nav-right {
+  margin-left: auto;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.hero h1 {
+  margin: 0 0 14px;
+  font-size: clamp(32px, 5vw, 52px);
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  font-weight: 660;
+}
+
+.hero h1 em {
+  font-style: normal;
+  background: linear-gradient(90deg, var(--hi), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero p.lede {
+  margin: 0 0 10px;
+  color: var(--muted);
+  max-width: 62ch;
+  font-size: 15.5px;
+}
+
+.eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+
+.grid {
+  display: grid;
+  gap: 14px;
+  margin-top: 34px;
+}
+
+@media (min-width: 760px) {
+  .grid.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .grid.cols-2 {
+    grid-template-columns: 1.4fr 1fr;
+  }
+}
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.028), rgba(255, 255, 255, 0) 42%),
+    var(--card);
+  padding: 16px 18px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.card h3 {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 580;
+  letter-spacing: -0.012em;
+}
+
+.card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.card .big {
+  font-size: 26px;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  margin: 10px 0 0;
+  font-weight: 650;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.pill.ok {
+  border-color: rgba(22, 214, 162, 0.28);
+  background: rgba(22, 214, 162, 0.09);
+  color: #9bebd3;
+}
+
+.pill.bad {
+  border-color: rgba(255, 107, 122, 0.3);
+  background: rgba(255, 107, 122, 0.1);
+  color: #ffa7b0;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+.list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 9px;
+}
+
+.list li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 9px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.list li b {
+  color: var(--text);
+  font-weight: 540;
+}
+
+.check {
+  color: var(--accent-2);
+  font-size: 13px;
+}
+
+.foot {
+  margin-top: 40px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--hi);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 15px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 520;
+  /* A <button> defaults to the OS grey/white chrome; on a dark surface that
+     reads as a disabled control. Set the surface explicitly here so every
+     variant (.primary, .btn-ghost) only has to change what differs. */
+  background: var(--elev);
+  color: var(--text);
+  cursor: pointer;
+  border: 1px solid var(--border-2);
+  transition: transform 0.2s var(--ease), background 0.2s, border-color 0.2s;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(71, 123, 255, 0.5);
+  background: rgba(71, 123, 255, 0.1);
+}
+
+.btn.primary {
+  border-color: transparent;
+  background: linear-gradient(180deg, #5a8aff, #3e6ef0);
+  color: #fff;
+  box-shadow: 0 8px 20px -8px rgba(71, 123, 255, 0.85);
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 22px;
+}
+
+/* ---------------------------------------------------------------- nav links */
+.nav-links {
+  display: flex;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.nav-link {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: color 0.18s var(--ease), background 0.18s var(--ease);
+}
+
+.nav-link:hover {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.nav-link.on {
+  color: var(--text);
+  background: var(--elev);
+  box-shadow: inset 0 0 0 1px var(--border-2);
+}
+
+.scope-chip {
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  color: var(--accent-2);
+  background: rgba(22, 214, 162, 0.1);
+  border: 1px solid rgba(22, 214, 162, 0.24);
+  border-radius: 999px;
+  padding: 5px 11px;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- page header */
+.page-head {
+  margin-bottom: 22px;
+}
+
+.page-head h1 {
+  font-size: clamp(28px, 4vw, 40px);
+  letter-spacing: -0.03em;
+  margin: 6px 0 10px;
+  font-weight: 680;
+}
+
+.back {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.back:hover {
+  color: var(--text);
+}
+
+/* Inline links are underlined at rest, not only on hover: colour alone is not a
+   sufficient difference for a reader who cannot distinguish it (WCAG 1.4.1). */
+.link {
+  color: var(--hi);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(139, 158, 255, 0.55);
+}
+
+.link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* ----------------------------------------------------------------- filters */
+.filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.input {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 13.5px;
+  min-width: 0;
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.input:focus {
+  outline: none;
+  border-color: rgba(71, 123, 255, 0.55);
+  box-shadow: 0 0 0 3px rgba(71, 123, 255, 0.16);
+}
+
+.input.grow {
+  flex: 1 1 260px;
+}
+
+select.input {
+  appearance: none;
+  padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* The search field has its own clear affordance and a live status word, so it
+   needs a positioning context rather than the plain .input box. */
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.search .input {
+  padding-right: 62px;
+}
+
+/* Safari renders its own clear button; we draw one so both the debounce and
+   the keyboard behaviour stay the same everywhere. */
+.search input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* 24x24 is the smallest touch target WCAG 2.2 allows (2.5.8). The clear button
+   was 22x22 — two pixels short, invisible at desk distance, and exactly the kind
+   of miss a thumb discovers. Lighthouse's target-size audit caught it after axe
+   had passed the page, which is why both run. */
+.search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.search-clear:hover {
+  color: var(--text);
+  border-color: rgba(71, 123, 255, 0.5);
+}
+
+.search-state {
+  position: absolute;
+  right: 40px;
+  font-size: 11.5px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ skip link
+   Off-screen until it takes focus, so the first Tab press offers the shortcut
+   without adding a visible element to a layout that has no room for one. */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 10px 14px;
+  border-radius: 0 0 10px 0;
+  background: var(--accent);
+  color: #05121a;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  left: 0;
+  outline: 3px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------ active chips */
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: -6px 0 14px;
+  font-size: 12px;
+}
+
+.chips-list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chips-list > li {
+  display: flex;
+}
+
+.chips-label {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-right: 2px;
+}
+
+.chip.removable,
+.chip.clear-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  text-decoration: none;
+  padding: 4px 10px;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease);
+}
+
+.chip.removable:hover,
+.chip.clear-all:hover {
+  border-color: rgba(71, 123, 255, 0.5);
+  color: #fff;
+}
+
+.chip.clear-all {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------- near match */
+.near-match {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 196, 81, 0.35);
+  background: rgba(245, 196, 81, 0.08);
+  color: #f5d98b;
+  font-size: 13px;
+}
+
+.empty-wrap .suggest {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.empty-wrap .suggest a {
+  color: var(--accent, #7aa2ff);
+}
+
+/* --------------------------------------------------------------- result bar */
+.result-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 2px 14px;
+  font-size: 13.5px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 14px;
+}
+
+.facets {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip {
+  font-size: 11.5px;
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.08);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 9px;
+}
+
+/* ------------------------------------------------------------- tender rows */
+.tender-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tender-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  transition: transform 0.2s var(--ease), border-color 0.2s var(--ease),
+    background 0.2s var(--ease);
+}
+
+.tender-row:hover {
+  transform: translateY(-1px);
+  border-color: var(--border-2);
+  background: var(--elev);
+}
+
+.tender-main {
+  min-width: 0;
+}
+
+.tender-badges {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 7px;
+}
+
+.tender-title {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0 0 5px;
+  line-height: 1.35;
+}
+
+.tender-meta {
+  margin: 0;
+  font-size: 12.8px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.dot-sep {
+  opacity: 0.5;
+}
+
+.tender-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.closing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12.8px;
+}
+
+.closing strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.closing small {
+  color: var(--accent-2);
+  font-size: 11.5px;
+}
+
+.closing small.muted {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ badges */
+.badge {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.07);
+  white-space: nowrap;
+}
+
+.badge.ok {
+  color: var(--accent-2);
+  border-color: rgba(22, 214, 162, 0.28);
+  background: rgba(22, 214, 162, 0.1);
+}
+
+.badge.warn {
+  color: #ffc46b;
+  border-color: rgba(255, 196, 107, 0.28);
+  background: rgba(255, 196, 107, 0.1);
+}
+
+.badge.info {
+  color: var(--hi);
+  border-color: rgba(139, 158, 255, 0.28);
+  background: rgba(139, 158, 255, 0.1);
+}
+
+/* "No published deadline" is deliberately quiet, but quiet is not the same as
+   unreadable: the previous 0.75 opacity pushed #94a3b8 down to about 3.8:1 on
+   the card, under the 4.5:1 minimum for 11px text. A dashed border carries the
+   "softer" signal instead. */
+.badge.muted {
+  color: #a9b7ca;
+  border-style: dashed;
+}
+
+/* -------------------------------------------------------------------- kpis */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: 26px 0 8px;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--elev), var(--card));
+  border: 1px solid var(--border);
+}
+
+.kpi-label {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ----------------------------------------------------------------- section */
+.section {
+  margin-top: 34px;
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+}
+
+.section-head h2 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+.grid.cols-3 {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ------------------------------------------------------------------ detail */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-head h1 {
+  font-size: clamp(24px, 3.4vw, 34px);
+  letter-spacing: -0.03em;
+  line-height: 1.18;
+  margin: 10px 0 8px;
+  font-weight: 680;
+}
+
+.cta-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.card .big {
+  font-size: 19px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  margin: 2px 0 6px;
+}
+
+.callout {
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(139, 158, 255, 0.26);
+  background: rgba(139, 158, 255, 0.08);
+  font-size: 13px;
+}
+
+.disclaimer {
+  margin-top: 6px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.disclaimer strong {
+  color: var(--text);
+}
+
+.plain-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13.5px;
+}
+
+.small {
+  font-size: 12.5px;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ tables */
+.table-wrap {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: auto;
+  background: var(--card);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.table th {
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------- orgs & empty */
+.org-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.org-card {
+  transition: transform 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+
+.org-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-2);
+}
+
+.org-card h3 {
+  margin: 8px 0 4px;
+}
+
+.empty {
+  text-align: center;
+  padding: 46px 20px;
+  border-radius: 16px;
+  border: 1px dashed var(--border-2);
+  background: rgba(148, 163, 184, 0.04);
+}
+
+.empty h3 {
+  margin: 12px 0 6px;
+  font-size: 16px;
+}
+
+.empty-mark {
+  width: 34px;
+  height: 34px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 2px solid rgba(71, 123, 255, 0.45);
+  position: relative;
+}
+
+.empty-mark::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: rgba(71, 123, 255, 0.3);
+}
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+  gap: 10px;
+}
+
+/* --------------------------------------------------------- alerts & account */
+/* The account page is the only place on the site where a reader edits state
+   rather than reads it, so it gets a two-column layout on wide screens and a
+   single column on a phone — no horizontal scrolling form. */
+
+.alert-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  margin-top: 22px;
+}
+
+@media (max-width: 900px) {
+  .alert-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.alert-form {
+  display: grid;
+  gap: 16px;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A <legend> is not laid out like its siblings: browsers place it in the
+   fieldset border, which in a grid collapses onto the first chip. Making it a
+   block with a full width restores the intended stack. */
+.field legend {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 8px;
+}
+
+.field-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0;
+}
+
+.field-hint {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.chip.checkbox,
+.chip.radio {
+  cursor: pointer;
+  user-select: none;
+}
+
+.chip.checkbox input,
+.chip.radio input {
+  /* The chip itself is the control surface; the input stays for keyboards and
+     screen readers, which is why it is hidden rather than removed. */
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.chip.checkbox:has(input:focus-visible),
+.chip.radio:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chip.checkbox.on,
+.chip.radio.on {
+  border-color: rgba(71, 123, 255, 0.65);
+  background: rgba(71, 123, 255, 0.16);
+  color: var(--text);
+}
+
+.rule {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 18px 0;
+}
+
+.small-heading {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  margin: 0 0 12px;
+}
+
+.plain {
+  list-style: none;
+  padding-left: 0;
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+.saved-list {
+  display: grid;
+  gap: 10px;
+}
+
+.saved-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+.saved-row:hover {
+  border-color: var(--border-2);
+}
+
+.saved-main {
+  min-width: 0;
+}
+
+.saved-title {
+  display: block;
+  font-weight: 560;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.saved-title:hover {
+  color: var(--hi);
+}
+
+.saved-side {
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+  flex-shrink: 0;
+}
+
+.save-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .saved-row {
+    flex-direction: column;
+  }
+
+  .saved-side {
+    justify-items: start;
+  }
+}
+
+/* A <button> styled as a link (the "Remove" bookmark control, the sign-in /
+   sign-up toggle). Left unstyled it would render as a grey OS button next to
+   real links, which reads as a different kind of action than it is. */
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+button.link:hover {
+  color: var(--hi);
+}
+
+.btn.btn-ghost {
+  background: transparent;
+  border-color: var(--border-2);
+  color: var(--text);
+}
+
+.btn-ghost:hover {
+  background: rgba(148, 163, 184, 0.1);
+  border-color: var(--border-2);
+}
+
+/* ---------------------------------------------------------------------------
+   Notices: a sentence, not a badge.
+   Errors and confirmations on the auth pages are full sentences ("If that
+   address has an account, a reset link is on its way"), and the badge component
+   is an inline pill with `white-space: nowrap` — the text ran out of the card
+   and wrapped in the wrong place. A notice is a block that wraps inside its own
+   border.
+--------------------------------------------------------------------------- */
+.notice {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.07);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.notice.ok {
+  color: var(--accent-2);
+  border-color: rgba(22, 214, 162, 0.28);
+  background: rgba(22, 214, 162, 0.1);
+}
+
+.notice.error {
+  color: #ff9b9b;
+  border-color: rgba(255, 120, 120, 0.3);
+  background: rgba(255, 120, 120, 0.1);
+}
+
+/* --------------------------------------------------- my extracted data (11.x) */
+/* One vocabulary for the workspace pages so they reuse the existing cards,
+   tables and badges rather than inventing a second design language. */
+
+.stack {
+  display: grid;
+  gap: 10px;
+}
+
+.toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.filter-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.filter-bar input[type='search'] {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.filter-bar input,
+.filter-bar select {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.pager {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 14px;
+}
+
+.target-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.target-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.my-data-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.check-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 0;
+  font-size: 13.5px;
+}
+
+.check-row input {
+  margin-top: 3px;
+}
+
+.code-block {
+  margin: 10px 0 0;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(4, 8, 16, 0.6);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cell-clip {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.kv dt {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.kv dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.callout.ok {
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.btn.small,
+.btn-ghost.small {
+  padding: 6px 10px;
+  font-size: 12.5px;
+}

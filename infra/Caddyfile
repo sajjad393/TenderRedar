@@ -1,0 +1,37 @@
+# TLS + reverse proxy. One origin, three routes:
+#   /api/*   -> Go API   (api:8080)
+#   /files/* -> Go API   (signed local document streaming)
+#   /*       -> Next.js  (web:3000)
+{$DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    handle /api/* {
+        reverse_proxy api:8080
+    }
+
+    # Signed document streaming (HMAC-verified in Go). No public file paths:
+    # /files/raw/... and /files/docs/... both require ?exp=&sig=.
+    handle /files/* {
+        reverse_proxy api:8080
+    }
+
+    handle {
+        reverse_proxy web:3000
+    }
+
+    log {
+        output file /data/access.log {
+            roll_size 50MiB
+            roll_keep 5
+        }
+        format json
+    }
+}

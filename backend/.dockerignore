@@ -1,0 +1,23 @@
+# never bake local state or secrets into an image
+data/
+backups/
+*.dump
+*.tar.gz
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# build noise
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+**/*_test.go.bak
+tmp/
+bin/
+dist/
+
+# the web app is a separate image
+../web/

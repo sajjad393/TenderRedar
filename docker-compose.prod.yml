@@ -1,0 +1,212 @@
+# ---------------------------------------------------------------------------
+# TenderRadar — single-host production stack (plain PostgreSQL, no Supabase)
+#
+#   cp .env.example .env && edit
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   ./scripts/migrate.sh          # run once after first boot
+#
+# Topology: one VPS (4 vCPU / 8 GB is plenty for V1) running Postgres, Redis,
+# the Go API + worker, the Next.js app and Caddy for TLS. Postgres publishes
+# NO host port — only the compose network can reach it.
+# ---------------------------------------------------------------------------
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_OWNER}
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD}
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD}
+      RO_DB_PASSWORD: ${DB_READONLY_PASSWORD}
+      TZ: UTC
+    configs:
+      - source: pg_conf
+        target: /etc/postgresql/postgresql.conf
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/01_roles.sh:/docker-entrypoint-initdb.d/01_roles.sh:ro
+    # NOT exposed to the host. Reach it with: docker compose exec postgres psql -U $DB_OWNER
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_OWNER} -d ${DB_NAME}"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    shm_size: 256mb
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --requirepass
+      - ${REDIS_PASSWORD}
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - noeviction        # queues must not be silently evicted
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    restart: always
+    command: ["/app/api"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${DB_APP_USER}:${DB_APP_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable&pool_max_conns=20
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      # Caddy sets X-Forwarded-For and nothing else can reach this container.
+      RATE_LIMIT_TRUST_FORWARDED: "true"
+      # First-party token: the web server renders pages through this API.
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    expose: ["8080"]
+    volumes:
+      - storage:/var/lib/tenderradar/storage
+    healthcheck:
+      test: ["CMD", "/app/api", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1g }
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    restart: always
+    command: ["/app/worker"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${DB_APP_USER}:${DB_APP_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable&pool_max_conns=10
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+    volumes:
+      - storage:/var/lib/tenderradar/storage
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis:    { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 2g }
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  ocr-worker:
+    build: ./ocr-worker
+    restart: always
+    env_file: .env
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+      STORAGE_ROOT: /var/lib/tenderradar/storage
+    volumes:
+      - storage:/var/lib/tenderradar/storage
+    depends_on:
+      redis: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1.5g }
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
+    restart: always
+    environment:
+      API_INTERNAL_URL: http://api:8080/api/v1
+      NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+      NODE_ENV: production
+    expose: ["3000"]
+    depends_on: [api]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Nightly backup: pg_dump + tar of the document tree, both written to the
+  # host bind mount ./data/backups. No cloud credentials involved.
+  # ALSO run this from host cron and copy ./data/backups off the box — a backup
+  # on the same disk as the database is not a backup (see ADR-0002 §5).
+  backup:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      DATABASE_OWNER_URL: postgres://${DB_OWNER}:${DB_OWNER_PASSWORD}@postgres:5432/${DB_NAME}?sslmode=disable
+      BACKUP_DIR: /var/backups/tenderradar
+      STORAGE_ROOT: /var/lib/tenderradar/storage
+      DAILY_KEEP: ${BACKUP_DAILY_KEEP:-14}
+    volumes:
+      - ./data/backups:/var/backups/tenderradar
+      - storage:/var/lib/tenderradar/storage:ro
+      - ./scripts:/scripts:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    entrypoint: >
+      /bin/sh -c "
+      chmod +x /scripts/backup.sh;
+      echo '[backup] first run in 5m, then daily at 02:15 UTC';
+      sleep 300;
+      while true; do
+        if [ \"\$(date -u +%H%M)\" -ge 0215 ] && [ ! -f /tmp/done-\$(date -u +%Y%m%d) ]; then
+          /scripts/backup.sh && touch /tmp/done-\$(date -u +%Y%m%d);
+        fi;
+        sleep 600;
+      done"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, web]
+
+configs:
+  pg_conf:
+    file: ./infra/postgres/postgresql.prod.conf
+
+volumes:
+  pgdata:
+  redisdata:
+  # Tender documents + raw snapshots. On a single-host deploy this is a named
+  # volume; back it up (done nightly by the backup service) and watch disk usage.
+  storage:
+  caddy_data:
+  caddy_config:

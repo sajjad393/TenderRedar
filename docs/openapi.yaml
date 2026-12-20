@@ -1,0 +1,1549 @@
+openapi: 3.1.0
+info:
+  title: TenderRadar API
+  version: "1.0.0"
+  summary: Islamabad & Rawalpindi public procurement, normalised.
+  description: |
+    The contract the Next.js site and the operator console are built against.
+
+    Two things are deliberate and easy to miss:
+
+    * **Envelopes, not bare arrays.** List endpoints return `items` plus paging
+      and `facets`. An array cannot grow a field later without breaking every
+      client.
+    * **Timestamps are RFC 3339 in UTC.** Deadlines are published in Pakistan
+      time, stored in UTC, and the `closing_timezone` field records what the
+      portal meant. `closing_precision` is `exact` when the notice stated a time
+      and `date_only` when it did not — a client that renders 00:00 PKT for a
+      `date_only` deadline is showing a fact the portal never stated.
+
+    This file is tested, not decorative: `internal/api/openapi_test.go` fails
+    when a route exists in the router but not here, when a documented path is not
+    served, and when a live response carries an undocumented field.
+servers:
+  - url: https://tenderradar.pk
+    description: production
+  - url: http://localhost:8080
+    description: local development
+tags:
+  - name: ops
+  - name: catalog
+  - name: documents
+  - name: auth
+  - name: alerts
+  - name: admin
+
+paths:
+  # ------------------------------------------------------------------ ops
+  /health:
+    get:
+      tags: [ops]
+      summary: Liveness. Never fails because of a dependency.
+      responses:
+        "200":
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, uptime, version, commit]
+                properties:
+                  status: { type: string, const: ok }
+                  uptime: { type: string }
+                  version: { type: string }
+                  commit: { type: string }
+  /ready:
+    get:
+      tags: [ops]
+      summary: Readiness, including the database.
+      responses:
+        "200":
+          description: Ready to serve traffic.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { type: string, const: ready }
+        "503":
+          description: A dependency is unavailable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusMessage" }
+  /metrics:
+    get:
+      tags: [ops]
+      summary: Prometheus exposition text.
+      responses:
+        "200":
+          description: Metrics.
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/v1/ping:
+    get:
+      tags: [ops]
+      summary: Versioned liveness with a request id.
+      responses:
+        "200":
+          description: pong
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [message, request_id]
+                properties:
+                  message: { type: string, const: pong }
+                  request_id: { type: string }
+  /api/v1/health:
+    get:
+      tags: [ops]
+      summary: Alias of /health for API clients.
+      responses:
+        "200": { description: The process is up. }
+  /api/v1/ready:
+    get:
+      tags: [ops]
+      summary: Alias of /ready for API clients.
+      responses:
+        "200": { description: Ready to serve traffic. }
+        "503": { description: A dependency is unavailable. }
+
+  # -------------------------------------------------------------- catalog
+  /api/v1/tenders:
+    get:
+      tags: [catalog]
+      summary: Search and filter the directory.
+      description: |
+        `q` uses PostgreSQL full-text search with a trigram fallback, so a typo
+        ("streat light") still finds "street lights" and the response says the
+        match was fuzzy. Results are cached for 60 s and carry an `ETag`.
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Free text over title, description and reference. }
+        - { name: category, in: query, schema: { type: string }, description: Category slug. }
+        - { name: org, in: query, schema: { type: string }, description: Organisation slug. }
+        - { name: city, in: query, schema: { type: string, enum: [Islamabad, Rawalpindi] } }
+        - { name: notice_type, in: query, schema: { type: string, enum: [tender, corrigendum, re_tender, expression_of_interest, request_for_proposal] } }
+        - { name: procurement_type, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [open, closing_soon, upcoming, closed, cancelled, awarded] } }
+        - { name: closing_from, in: query, schema: { type: string, format: date } }
+        - { name: closing_to, in: query, schema: { type: string, format: date } }
+        - { name: published_from, in: query, schema: { type: string, format: date } }
+        - { name: sort, in: query, schema: { type: string, enum: [closing_soon, newest, relevance, value] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: A page of tenders.
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenderList" }
+        "400":
+          description: A parameter was rejected.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusMessage" }
+  /api/v1/tenders/{codeOrSlug}:
+    get:
+      tags: [catalog]
+      summary: One tender, with its sources, documents, history and parent.
+      parameters:
+        - { name: codeOrSlug, in: path, required: true, schema: { type: string }, description: "`TR-000733` or the slug." }
+      responses:
+        "200":
+          description: The tender.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenderDetail" }
+        "404":
+          description: No such tender.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusMessage" }
+  /api/v1/organizations:
+    get:
+      tags: [catalog]
+      summary: The organisation directory.
+      parameters:
+        - { name: city, in: query, schema: { type: string, enum: [Islamabad, Rawalpindi] } }
+        - { name: type, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200":
+          description: A page of organisations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationList" }
+  /api/v1/organizations/{slug}:
+    get:
+      tags: [catalog]
+      summary: One organisation and its aliases.
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationDetail" }
+        "404":
+          description: No such organisation.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusMessage" }
+  /api/v1/categories:
+    get:
+      tags: [catalog]
+      summary: Categories with live tender counts.
+      responses:
+        "200":
+          description: All categories.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Category" }
+  /api/v1/sources:
+    get:
+      tags: [catalog]
+      summary: Public source list and health.
+      responses:
+        "200":
+          description: Sources.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Source" }
+  /api/v1/stats:
+    get:
+      tags: [catalog]
+      summary: Headline counts for the home page.
+      responses:
+        "200":
+          description: Counts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Stats" }
+
+  # ------------------------------------------------------------ documents
+  /api/v1/documents/{id}/url:
+    get:
+      tags: [documents]
+      summary: A signed, expiring download URL for a stored document.
+      description: |
+        Returns the portal's own URL when we hold no copy (either the source is
+        not cleared for copying or the file has not been fetched). A copy is
+        never offered before the scanner verdict allows it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Where to get the file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentLink" }
+        "404":
+          description: No such document.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusMessage" }
+  /files/{path}:
+    get:
+      tags: [documents]
+      summary: Signed document bytes. Always an attachment.
+      parameters:
+        - { name: path, in: path, required: true, schema: { type: string } }
+        - { name: exp, in: query, required: true, schema: { type: integer } }
+        - { name: sig, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The file. `X-Content-Type-Options` is always `nosniff`.
+        "403":
+          description: Missing, tampered or expired signature.
+    head:
+      tags: [documents]
+      summary: Same as GET without the body, for size checks.
+      parameters:
+        - { name: path, in: path, required: true, schema: { type: string } }
+        - { name: exp, in: query, required: true, schema: { type: integer } }
+        - { name: sig, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: The headers, without the file. }
+        "403": { description: Missing, tampered or expired signature. }
+
+  # ---------------------------------------------------------------- auth
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      summary: Create a subscriber account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 10 }
+                full_name: { type: string }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [id, email, role, message]
+                properties:
+                  id: { type: string }
+                  email: { type: string }
+                  role: { type: string }
+                  message: { type: string }
+        "400": { description: Weak password or unusable email. }
+        "409": { description: The email already has an account. }
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Sign in; the refresh token is set as an HttpOnly cookie.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: A token pair.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401": { description: Invalid credentials — deliberately not more specific. }
+        "429": { description: Too many attempts. }
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate the refresh token.
+      responses:
+        "200":
+          description: A new token pair.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "401":
+          description: Expired, unknown, or a replayed token (which revokes the family).
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: End this session.
+      responses:
+        "200": { description: Logged out. }
+  /api/v1/auth/logout-all:
+    post:
+      tags: [auth]
+      summary: End every session for the user.
+      responses:
+        "200": { description: All sessions revoked. }
+        "401": { description: Authentication required. }
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      summary: The signed-in user.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { description: Authentication required. }
+  /api/v1/auth/forgot-password:
+    post:
+      tags: [auth]
+      summary: Request a reset link. Always 202 with the same body.
+      description: |
+        Never reveals whether the address has an account: the same status and the
+        same message come back either way.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string }
+      responses:
+        "202":
+          description: Accepted, whether or not the account exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, message]
+                properties:
+                  status: { type: string, const: accepted }
+                  message: { type: string }
+  /api/v1/auth/reset-password:
+    post:
+      tags: [auth]
+      summary: Set a new password with a single-use token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 10 }
+      responses:
+        "200":
+          description: Password changed; every session revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status, message, user]
+                properties:
+                  status: { type: string, const: password_changed }
+                  message: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "400":
+          description: Unknown, expired or already-used token, or a weak password.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusMessage" }
+
+  # -------------------------------------------------------------- alerts
+  /api/v1/me/preferences:
+    get:
+      tags: [alerts]
+      summary: The caller's alert preferences.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200":
+          description: Preferences plus the unsubscribe token used in digests.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [preference, unsubscribe_token]
+                properties:
+                  preference: { $ref: "#/components/schemas/Preference" }
+                  unsubscribe_token: { type: string }
+        "401": { description: Authentication required. }
+    put:
+      tags: [alerts]
+      summary: Replace the caller's alert preferences.
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreferenceInput" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [preference]
+                properties:
+                  preference: { $ref: "#/components/schemas/Preference" }
+        "400": { description: Bad reference, no criteria, or an invalid cadence. }
+  /api/v1/me/preferences/test:
+    post:
+      tags: [alerts]
+      summary: Mail the digest now, with the last 30 days of matches.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200":
+          description: Sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [sent]
+                properties:
+                  sent: { type: integer }
+        "400": { description: No criteria yet. }
+        "409": { description: The address is suppressed after a bounce. }
+  /api/v1/me/saved:
+    get:
+      tags: [alerts]
+      summary: The caller's saved notices.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200":
+          description: Saved notices.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SavedList" }
+        "401": { description: Authentication required. }
+  /api/v1/me/saved/{code}:
+    put:
+      tags: [alerts]
+      summary: Save a notice.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string }, description: Public code such as `TR-000733`. }
+      responses:
+        "200": { description: Saved. }
+        "404": { description: No such tender. }
+    delete:
+      tags: [alerts]
+      summary: Remove a saved notice.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Removed. }
+  # ------------------------------------------------- universal extraction (11)
+  /api/v1/me/dashboard:
+    get:
+      tags: [extraction]
+      summary: The caller's extraction workspace summary, counted from real rows.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200":
+          description: Counts of sites, targets, records and jobs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExtractionDashboard" }
+        "401": { description: Authentication required. }
+  /api/v1/me/sites:
+    get:
+      tags: [extraction]
+      summary: Websites the caller has registered.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200":
+          description: The caller's sites.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sites]
+                properties:
+                  sites:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExtractionSite" }
+        "401": { description: Authentication required. }
+    post:
+      tags: [extraction]
+      summary: Register a website (stored as a draft until a config is approved).
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base_url]
+              properties:
+                name: { type: string }
+                base_url: { type: string, description: "https:// only; private hosts and IP literals are refused." }
+                category_hint: { type: string }
+                notes: { type: string }
+                poll_interval_minutes: { type: integer }
+                respect_robots: { type: boolean }
+                rate_limit_rpm: { type: integer }
+                request_delay_seconds: { type: integer }
+                max_pages_per_job: { type: integer }
+      responses:
+        "201": { description: Created as a draft. }
+        "400": { description: The URL is not collectable. }
+        "409": { description: That domain is already registered. }
+  /api/v1/me/sites/{id}:
+    get:
+      tags: [extraction]
+      summary: One site, scoped to its owner.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: The site. }
+        "404": { description: No such site for this account. }
+    patch:
+      tags: [extraction]
+      summary: Update schedule settings or notes.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Updated. }
+        "404": { description: No such site. }
+    delete:
+      tags: [extraction]
+      summary: Delete a site with its configurations and records.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted. }
+  /api/v1/me/sites/{id}/pause:
+    post:
+      tags: [extraction]
+      summary: Stop scheduling this site; nothing is deleted.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Paused. }
+  /api/v1/me/sites/{id}/resume:
+    post:
+      tags: [extraction]
+      summary: Resume the schedule of a paused site.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Resumed. }
+  /api/v1/me/sites/{id}/inspect:
+    post:
+      tags: [extraction]
+      summary: Fetch a page once and propose an extraction config (saves nothing).
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, description: Must be on the registered domain. }
+      responses:
+        "200": { description: Suggested config, sample count and notes. }
+        "400": { description: Nothing extractable was found, or the URL is off-domain. }
+  /api/v1/me/sites/{id}/targets:
+    get:
+      tags: [extraction]
+      summary: Configurations ("targets") defined on a site.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Targets with their approval state. }
+    post:
+      tags: [extraction]
+      summary: Add a configuration. It stays inactive until approved.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                label: { type: string }
+                url: { type: string }
+                method: { type: string, enum: [html, json_api, rss, xml, csv, xlsx, pdf_text, manual] }
+                config: { type: object, description: "item_selector, fields, pagination, detail…" }
+      responses:
+        "201": { description: Created, inactive. }
+        "400": { description: The configuration is invalid. }
+  /api/v1/me/targets/{tid}:
+    patch:
+      tags: [extraction]
+      summary: Replace a configuration. Any change deactivates it again.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: tid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Updated and deactivated. }
+    delete:
+      tags: [extraction]
+      summary: Delete a configuration.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: tid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted. }
+  /api/v1/me/targets/{tid}/test:
+    post:
+      tags: [extraction]
+      summary: Dry extraction (at most 10 records). Persists nothing.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: tid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Preview items with their classification and reasons. }
+        "400": { description: The page returned no records. }
+  /api/v1/me/targets/{tid}/approve:
+    post:
+      tags: [extraction]
+      summary: Approve a configuration so the scheduler may run it.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: tid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Approved. }
+  /api/v1/me/targets/{tid}/run:
+    post:
+      tags: [extraction]
+      summary: Queue one run now. The worker executes it.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: tid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "202": { description: Job queued. }
+        "400": { description: The configuration is not approved. }
+        "409": { description: A job for this target is already in flight. }
+  /api/v1/me/records:
+    get:
+      tags: [extraction]
+      summary: Search, filter, sort and paginate extracted records.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: site, in: query, schema: { type: string, format: uuid } }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, oldest, title, updated] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: A page of records plus the field names present in the filtered set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [records, total, page, page_size]
+                properties:
+                  records:
+                    type: array
+                    items: { $ref: "#/components/schemas/ExtractionRecord" }
+                  total: { type: integer }
+                  page: { type: integer }
+                  page_size: { type: integer }
+                  columns:
+                    type: array
+                    items: { type: string }
+  /api/v1/me/records/{rid}:
+    get:
+      tags: [extraction]
+      summary: One record with its field history.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: rid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: The record and its changes. }
+        "404": { description: No such record for this account. }
+  /api/v1/me/records/{rid}/changes:
+    get:
+      tags: [extraction]
+      summary: Field-level change history for one record.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: rid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Changes, newest first. }
+  /api/v1/me/fields:
+    get:
+      tags: [extraction]
+      summary: Field names present in the caller's records (drives the filter UI).
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: site, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Column names. }
+  /api/v1/me/jobs:
+    get:
+      tags: [extraction]
+      summary: Extraction job history.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: site, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses:
+        "200": { description: Jobs, newest first. }
+  /api/v1/me/jobs/{jid}/logs:
+    get:
+      tags: [extraction]
+      summary: Per-page log lines for one job.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Log lines. }
+  /api/v1/me/jobs/{jid}/cancel:
+    post:
+      tags: [extraction]
+      summary: Request cancellation of a queued or running job.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: jid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "202": { description: Cancellation recorded. }
+  /api/v1/me/exports:
+    get:
+      tags: [extraction]
+      summary: Previously generated export files.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: site, in: query, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Exports with their sizes and expiry. }
+    post:
+      tags: [extraction]
+      summary: Build a PDF, CSV or XLSX file from the current filters, server-side.
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [format]
+              properties:
+                site_id: { type: string, format: uuid }
+                format: { type: string, enum: [pdf, csv, xlsx] }
+                query: { type: string }
+                category: { type: string }
+                status: { type: string }
+                sort: { type: string }
+                record_ids:
+                  type: array
+                  items: { type: string, format: uuid }
+      responses:
+        "201": { description: Generated and stored. }
+        "400": { description: Unsupported format. }
+  /api/v1/me/exports/{eid}/download:
+    get:
+      tags: [extraction]
+      summary: Download an export. Owner-checked; the storage key stays internal.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: eid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            text/csv:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "404": { description: No such export for this account. }
+        "410": { description: The file has expired. }
+  # ------------------------------------------- extraction, operator side (11)
+  /api/v1/admin/extraction/overview:
+    get:
+      tags: [extraction-admin]
+      summary: Scraper overview for the operator console.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200": { description: Site, job, record and export counts. }
+        "403": { description: Reviewer or admin role required. }
+  /api/v1/admin/extraction/classifications:
+    get:
+      tags: [extraction-admin]
+      summary: Records waiting for a classification decision.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200": { description: Pending records. }
+  /api/v1/admin/extraction/records/{id}/classify:
+    post:
+      tags: [extraction-admin]
+      summary: Assign a category by hand (audited).
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category]
+              properties:
+                category: { type: string }
+      responses:
+        "200": { description: Classified. }
+        "400": { description: Unknown category. }
+  /api/v1/admin/extraction/records/{id}/promote:
+    post:
+      tags: [extraction-admin]
+      summary: Promote an extracted record into the tender directory.
+      description: |
+        The only path from a subscriber's website into `tenders`. The issuer must
+        resolve to an organisation in the directory, the record is normalised by
+        the same code the connectors use, and the source row that makes the
+        tender attributable is created with the acting operator recorded as its
+        legal reviewer.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Promoted (or de-duplicated onto an existing tender).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [record_id, tender_id, public_code, created]
+                properties:
+                  record_id: { type: string, format: uuid }
+                  tender_id: { type: string, format: uuid }
+                  public_code: { type: string }
+                  slug: { type: string }
+                  created: { type: boolean }
+                  versioned: { type: boolean }
+                  source_code: { type: string }
+                  notes:
+                    type: array
+                    items: { type: string }
+        "400": { description: "The issuer is unknown, or the notice type is excluded." }
+        "404": { description: No such record. }
+  /api/v1/unsubscribe:
+    post:
+      tags: [alerts]
+      summary: Unsubscribe with a signed token (no login required).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200": { description: Unsubscribed. }
+        "400": { description: Bad or expired token. }
+  /api/v1/unsubscribe/{token}:
+    get:
+      tags: [alerts]
+      summary: Show what the unsubscribe link will do.
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Masked email and current state. }
+        "400": { description: Bad or expired token. }
+  /api/v1/email/events:
+    post:
+      tags: [alerts]
+      summary: Provider webhook for bounces and complaints.
+      description: Requires `X-Webhook-Token`. A permanent failure suppresses the address.
+      parameters:
+        - { name: X-Webhook-Token, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200": { description: Accepted. }
+        "401": { description: Missing or wrong webhook token. }
+
+  # --------------------------------------------------------------- admin
+  /api/v1/admin/dashboard:
+    get:
+      tags: [admin]
+      summary: Console overview counts.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200": { description: Dashboard payload. }
+        "401": { description: Authentication required. }
+        "403": { description: Reviewer or admin role required. }
+  /api/v1/admin/reviews:
+    get:
+      tags: [admin]
+      summary: The review queue.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: type, in: query, schema: { type: string, enum: [unknown_organization, duplicate_candidate, missing_closing_date] } }
+        - { name: status, in: query, schema: { type: string, enum: [open, resolved, dismissed] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200": { description: Open reviews. }
+  /api/v1/admin/reviews/{id}/resolve:
+    post:
+      tags: [admin]
+      summary: Resolve one review.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              required: [action]
+              properties:
+                action: { type: string, enum: [approve, reject, dismiss, merge, create_org] }
+                notes: { type: string }
+      responses:
+        "200": { description: Resolved. }
+        "400": { description: Unknown action. }
+  /api/v1/admin/audit:
+    get:
+      tags: [admin]
+      summary: The operator audit trail.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200": { description: Audit entries. }
+  /api/v1/admin/sources:
+    get:
+      tags: [admin]
+      summary: Sources with operator-only fields.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200": { description: Sources. }
+  /api/v1/admin/sources/{code}:
+    patch:
+      tags: [admin]
+      summary: Enable, disable or re-rate a source.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                is_enabled: { type: boolean }
+                legal_review_status: { type: string, enum: [pending, approved, rejected, not_required] }
+                allow_document_copy: { type: boolean }
+                poll_interval_minutes: { type: integer, minimum: 5 }
+      responses:
+        "200": { description: Updated. }
+  /api/v1/admin/sources/{code}/sync:
+    post:
+      tags: [admin]
+      summary: Queue a sync now.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "202": { description: Queued (deduplicated against a pending request). }
+  /api/v1/admin/sync-logs:
+    get:
+      tags: [admin]
+      summary: Per-run sync history.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200": { description: Sync logs. }
+  /api/v1/admin/organizations:
+    get:
+      tags: [admin]
+      summary: Organisations including unapproved ones.
+      security: [ { bearerAuth: [] } ]
+      responses:
+        "200": { description: Organisations. }
+  /api/v1/admin/organizations/{slug}:
+    patch:
+      tags: [admin]
+      summary: Approve an organisation for V1 or change its city.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                v1_approved: { type: boolean }
+                is_active: { type: boolean }
+                headquarters_city: { type: string, enum: [Islamabad, Rawalpindi, Other] }
+      responses:
+        "200": { description: Updated. }
+  /api/v1/admin/organizations/{slug}/aliases:
+    post:
+      tags: [admin]
+      summary: Add an alias.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [alias]
+              properties:
+                alias: { type: string }
+      responses:
+        "200": { description: Added. }
+    delete:
+      tags: [admin]
+      summary: Remove an alias.
+      security: [ { bearerAuth: [] } ]
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+        - { name: alias, in: query, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Removed. }
+  /api/v1/admin/tenders/merge:
+    post:
+      tags: [admin]
+      summary: Merge a duplicate into a survivor.
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [survivor, duplicate]
+              properties:
+                survivor: { type: string, description: Public code. }
+                duplicate: { type: string, description: Public code. }
+      responses:
+        "200": { description: Merged. }
+        "400": { description: Refused — same tender, or a missing one. }
+  /api/v1/admin/import:
+    post:
+      tags: [admin]
+      summary: Import tenders from a JSON or CSV file.
+      security: [ { bearerAuth: [] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200": { description: Import result with per-row outcomes. }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    StatusMessage:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { type: string }
+        message: { type: string }
+        reason: { type: string }
+        path: { type: string }
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email, role]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        full_name: { type: string }
+        role: { type: string, enum: [user, reviewer, admin] }
+    TokenResponse:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in, user]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: Seconds until the access token expires. }
+        user: { $ref: "#/components/schemas/User" }
+    OrganizationRef:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, hq_city]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        hq_city: { type: string }
+    TenderSummary:
+      type: object
+      additionalProperties: false
+      # Dates are listed but not required: a notice that did not state a deadline
+      # leaves the key out entirely rather than sending null.
+      required: [id, public_code, slug, title, organization, notice_type, status, original_source_url]
+      properties:
+        id: { type: string }
+        public_code: { type: string }
+        slug: { type: string }
+        title: { type: string }
+        reference_number: { type: string, nullable: true }
+        organization: { $ref: "#/components/schemas/OrganizationRef" }
+        notice_type: { type: string }
+        procurement_type: { type: string, nullable: true }
+        publication_date: { type: string, format: date-time, nullable: true }
+        closing_date: { type: string, format: date-time, nullable: true }
+        closing_precision: { type: string, enum: [exact, date_only, unknown] }
+        status: { type: string }
+        status_source: { type: string }
+        currency: { type: string }
+        original_source_url: { type: string }
+        last_verified_at: { type: string, format: date-time, nullable: true }
+    TenderList:
+      type: object
+      additionalProperties: false
+      required: [items, facets, page, limit, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TenderSummary" }
+        page: { type: integer }
+        limit: { type: integer }
+        has_more: { type: boolean }
+        facets:
+          type: object
+          additionalProperties: false
+          required: [total, by_city, by_status, by_notice_type, by_category]
+          properties:
+            total: { type: integer }
+            by_city: { $ref: "#/components/schemas/FacetCounts" }
+            by_status: { $ref: "#/components/schemas/FacetCounts" }
+            by_notice_type: { $ref: "#/components/schemas/FacetCounts" }
+            by_category: { $ref: "#/components/schemas/FacetCounts" }
+    # A facet is a count map — {"open": 4, "closed": 1} — because the caller
+    # renders the keys it is given and a map needs no client-side lookup table.
+    FacetCounts:
+      type: object
+      additionalProperties: true
+      description: Counts keyed by value. An empty or absent value is counted as "unknown".
+      properties: {}
+
+    # Dates are omitted when the portal did not state them. `null` and "absent"
+    # mean the same thing here; the field is not required for that reason.
+    # (The UI renders "not stated" rather than inventing a date.)
+    # TenderDetail is written out in full rather than composed with allOf: a
+    # closed schema (additionalProperties: false) plus allOf means every part
+    # forbids the other parts' fields, which is why hand-rolled allOf specs
+    # rubber-stamp nonsense. Explicit costs twenty lines and cannot lie.
+    TenderDetail:
+      type: object
+      additionalProperties: false
+      required: [id, public_code, slug, title, organization, notice_type, status, original_source_url, sources, documents, changes, current_version, closing_timezone]
+      properties:
+        id: { type: string }
+        public_code: { type: string }
+        slug: { type: string }
+        title: { type: string }
+        reference_number: { type: string, nullable: true }
+        organization: { $ref: "#/components/schemas/OrganizationRef" }
+        notice_type: { type: string }
+        procurement_type: { type: string, nullable: true }
+        publication_date: { type: string, format: date-time, nullable: true }
+        closing_date: { type: string, format: date-time, nullable: true }
+        closing_precision: { type: string, enum: [exact, date_only, unknown] }
+        status: { type: string }
+        status_source: { type: string }
+        currency: { type: string }
+        original_source_url: { type: string }
+        last_verified_at: { type: string, format: date-time, nullable: true }
+        description: { type: string, nullable: true }
+        project_location: { type: string, nullable: true }
+        issuing_office: { type: string, nullable: true }
+        bid_opening_date: { type: string, format: date-time, nullable: true }
+        estimated_value: { type: string, nullable: true }
+        bid_security_text: { type: string, nullable: true }
+        closing_timezone: { type: string }
+        current_version: { type: integer }
+        sources:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [source_code, source_name, external_id, url, last_seen_at]
+            properties:
+              source_code: { type: string }
+              source_name: { type: string }
+              external_id: { type: string }
+              url: { type: string }
+              reference: { type: string, nullable: true }
+              last_seen_at: { type: string, format: date-time }
+              match_confidence: { type: number }
+              match_reason: { type: string }
+        documents:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentLink" }
+        changes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field_name, detected_at]
+            properties:
+              field_name: { type: string }
+              old_value: { type: string, nullable: true }
+              new_value: { type: string, nullable: true }
+              detected_at: { type: string, format: date-time }
+              source_url: { type: string, nullable: true }
+        parent_tender:
+          type: object
+          nullable: true
+          additionalProperties: true
+    DocumentLink:
+      type: object
+      additionalProperties: false
+      required: [id, mime_type, size_bytes, download_url, hosted]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        mime_type: { type: string }
+        size_bytes: { type: integer }
+        download_url: { type: string }
+        original_url: { type: string }
+        hosted: { type: boolean }
+        expires_at: { type: string, format: date-time }
+    Category:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, active_tenders]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        active_tenders: { type: integer }
+    Source:
+      type: object
+      additionalProperties: false
+      required: [code, name, base_url, jurisdiction, legal_review_status, tender_count]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        base_url: { type: string }
+        jurisdiction: { type: string }
+        legal_review_status: { type: string }
+        tender_count: { type: integer }
+        last_success_at: { type: string, format: date-time, nullable: true }
+        last_verified_at: { type: string, format: date-time, nullable: true }
+    OrganizationList:
+      type: object
+      additionalProperties: false
+      required: [items, total, page, limit, has_more]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, slug, name, hq_city, type, active_tenders]
+            properties:
+              id: { type: string }
+              slug: { type: string }
+              name: { type: string }
+              type: { type: string }
+              hq_city: { type: string }
+              official_website: { type: string, nullable: true }
+              procurement_url: { type: string, nullable: true }
+              active_tenders: { type: integer }
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+        has_more: { type: boolean }
+    OrganizationDetail:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, type, hq_city, active_tenders, aliases]
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        type: { type: string }
+        hq_city: { type: string }
+        official_website: { type: string, nullable: true }
+        procurement_url: { type: string, nullable: true }
+        active_tenders: { type: integer }
+        aliases:
+          type: array
+          items: { type: string }
+    Stats:
+      type: object
+      additionalProperties: false
+      required: [total, open, closing_72h, new_24h, organizations, sources]
+      properties:
+        total: { type: integer }
+        open: { type: integer }
+        closing_72h: { type: integer }
+        new_24h: { type: integer }
+        organizations: { type: integer }
+        sources: { type: integer }
+    Preference:
+      type: object
+      additionalProperties: false
+      required: [id, digest_cadence, is_enabled, keywords, category_ids, org_ids, hq_cities, quiet_hours, has_criteria]
+      properties:
+        id: { type: string }
+        digest_cadence: { type: string, enum: [instant, daily, weekly] }
+        is_enabled: { type: boolean }
+        keywords: { type: array, items: { type: string } }
+        category_ids: { type: array, items: { type: string } }
+        org_ids: { type: array, items: { type: string } }
+        hq_cities: { type: array, items: { type: string } }
+        quiet_hours: { type: boolean }
+        has_criteria: { type: boolean }
+        last_digest_at: { type: string, format: date-time, nullable: true }
+    PreferenceInput:
+      type: object
+      additionalProperties: false
+      properties:
+        digest_cadence: { type: string, enum: [instant, daily, weekly] }
+        is_enabled: { type: boolean }
+        keywords: { type: array, items: { type: string } }
+        category_ids: { type: array, items: { type: string, format: uuid } }
+        org_ids: { type: array, items: { type: string, format: uuid } }
+        hq_cities: { type: array, items: { type: string } }
+        quiet_hours: { type: boolean }
+    SavedList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [tender_id, public_code, slug, title, saved_at]
+            properties:
+              tender_id: { type: string }
+              public_code: { type: string }
+              slug: { type: string }
+              title: { type: string }
+              organization: { type: string }
+              hq_city: { type: string }
+              status: { type: string }
+              publication_date: { type: string, format: date-time, nullable: true }
+              closing_date: { type: string, format: date-time, nullable: true }
+              days_left: { type: integer, nullable: true }
+              saved_at: { type: string, format: date-time }
+        total: { type: integer }
+    ExtractionDashboard:
+      type: object
+      additionalProperties: false
+      required: [sites, active_targets, paused_sites, failed_sites, records,
+                 tender_records, pending_classification, jobs_total, jobs_succeeded,
+                 jobs_failed, active_jobs]
+      properties:
+        sites: { type: integer }
+        active_targets: { type: integer }
+        paused_sites: { type: integer }
+        failed_sites: { type: integer }
+        records: { type: integer }
+        tender_records: { type: integer }
+        pending_classification: { type: integer }
+        jobs_total: { type: integer }
+        jobs_succeeded: { type: integer }
+        jobs_failed: { type: integer }
+        active_jobs: { type: integer }
+        last_run_at: { type: string, format: date-time, nullable: true }
+    ExtractionSite:
+      type: object
+      additionalProperties: false
+      required: [id, name, base_url, domain, status, poll_interval_minutes, respect_robots]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        base_url: { type: string }
+        domain: { type: string }
+        category_hint: { type: string }
+        status: { type: string, enum: [draft, ready, active, paused, blocked, failed] }
+        notes: { type: string }
+        poll_interval_minutes: { type: integer }
+        max_pages_per_job: { type: integer }
+        request_delay_seconds: { type: integer }
+        rate_limit_rpm: { type: integer }
+        respect_robots: { type: boolean }
+        last_run_at: { type: string, format: date-time, nullable: true }
+        last_success_at: { type: string, format: date-time, nullable: true }
+        next_run_at: { type: string, format: date-time, nullable: true }
+        last_error: { type: string }
+        consecutive_failures: { type: integer }
+        target_count: { type: integer }
+        active_target_count: { type: integer }
+        record_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ExtractionRecord:
+      type: object
+      additionalProperties: false
+      required: [id, site_id, canonical_url, source_url, category, status, fields]
+      properties:
+        id: { type: string, format: uuid }
+        site_id: { type: string, format: uuid }
+        target_id: { type: string, format: uuid, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        site_name: { type: string }
+        domain: { type: string }
+        external_id: { type: string }
+        canonical_url: { type: string }
+        source_url: { type: string }
+        title: { type: string }
+        category:
+          type: string
+          enum: [tender, real_estate, product, job, news, event, business_listing,
+                 education, government, other]
+        classified_by: { type: string }
+        confidence: { type: number, nullable: true }
+        status: { type: string, enum: [published, pending_classification, duplicate, rejected] }
+        fields:
+          type: object
+          additionalProperties: true
+        content_hash: { type: string }
+        version: { type: integer }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        tender_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }

@@ -1,0 +1,216 @@
+# ---------------------------------------------------------------------------
+# TenderRadar — local development stack
+#   Postgres · Redis · Go API · Go worker · OCR sidecar · Next.js
+#   Storage is the LOCAL FILESYSTEM (./data/storage), no MinIO/S3 needed.
+#
+#   make up      -> start everything
+#   make migrate -> apply backend/migrations/*.sql
+#   make psql    -> interactive psql shell
+# ---------------------------------------------------------------------------
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: tr_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-tenderradar}
+      POSTGRES_USER: ${DB_OWNER:-tenderradar}
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:-dev_owner_pw}
+      # consumed by infra/postgres/01_roles.sh
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD:-dev_app_pw}
+      RO_DB_PASSWORD: ${DB_READONLY_PASSWORD:-dev_ro_pw}
+      TZ: Asia/Karachi
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - timezone=UTC
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_checkpoints=on
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/01_roles.sh:/docker-entrypoint-initdb.d/01_roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_OWNER:-tenderradar} -d ${DB_NAME:-tenderradar}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: tr_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-dev_redis_pw}"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-dev_redis_pw}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Mailpit (spec §9.4): a real SMTP server with a web UI, so digests can be
+  # tested without an external account and without a chance of mailing a stranger.
+  mailpit:
+    image: axllent/mailpit:v1.20
+    container_name: tr_mailpit
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    environment:
+      MP_MAX_MESSAGES: 2000
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+      TZ: Asia/Karachi
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tr_api
+    restart: unless-stopped
+    command: ["/app/api"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${DB_APP_USER:-tenderradar_app}:${DB_APP_PASSWORD:-dev_app_pw}@postgres:5432/${DB_NAME:-tenderradar}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD:-dev_redis_pw}@redis:6379/0
+      STORAGE_ROOT: /var/lib/tenderradar/storage
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-api-token-please-change-0123456789}
+      # The api mints unsubscribe links but never sends mail; it still needs the
+      # same signing key and public origin as the worker, or the links it hands
+      # out would not verify.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:-dev-unsubscribe-secret-please-change-0123456789}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    volumes:
+      # Same bind mount as the worker: dev-only, so you can inspect files
+      # in ./data/storage with your editor / `file` / `pdftotext`.
+      - ./data/storage:/var/lib/tenderradar/storage
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tr_worker
+    restart: unless-stopped
+    command: ["/app/worker"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${DB_APP_USER:-tenderradar_app}:${DB_APP_PASSWORD:-dev_app_pw}@postgres:5432/${DB_NAME:-tenderradar}?sslmode=disable
+      REDIS_URL: redis://:${REDIS_PASSWORD:-dev_redis_pw}@redis:6379/0
+      STORAGE_ROOT: /var/lib/tenderradar/storage
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-api-token-please-change-0123456789}
+      OCR_SERVICE_URL: http://ocr-worker:8090
+      CLAMAV_ADDR: clamav:3310
+      # Mailpit has no TLS and no credentials: exactly the zero-config case
+      # SMTPConfig is written for.
+      SMTP_ADDR: mailpit:1025
+      SMTP_REQUIRE_TLS: "false"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3000}
+      UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:-dev-unsubscribe-secret-please-change-0123456789}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ocr-worker:
+        condition: service_started
+      clamav:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    volumes:
+      - ./data/storage:/var/lib/tenderradar/storage
+
+  # Text extraction sidecar (spec §5.3). It exposes exactly one endpoint —
+  # POST /extract — and calls no network services of its own. The worker talks
+  # to it over the compose network; documents never leave the host.
+  ocr-worker:
+    build:
+      context: ./ocr-worker
+    container_name: tr_ocr
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: 8090
+      OCR_MIN_TEXT_CHARS: ${OCR_MIN_TEXT_CHARS:-80}
+      TESSERACT_LANGS: ${TESSERACT_LANGS:-eng}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    # Read-only root: the sidecar writes nothing but temp files, which live on
+    # an in-memory tmpfs that is wiped when the container stops.
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+
+  # Malware scanning (spec §5.2). Nothing is served to a user until clamd says
+  # 'stream: OK', so this service is not optional in production: without it the
+  # worker stores documents with scan_status='pending' and refuses to serve them.
+  clamav:
+    image: clamav/clamav:stable
+    container_name: tr_clamav
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "echo PING | nc -w 3 127.0.0.1 3310 | grep -q PONG"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    volumes:
+      - ./data/clamav:/var/lib/clamav
+
+  web:
+    build:
+      context: ./web
+    container_name: tr_web
+    restart: unless-stopped
+    environment:
+      # Server-side rendering talks to the API over the compose network
+      API_INTERNAL_URL: http://api:8080/api/v1
+      NEXT_PUBLIC_API_URL: http://localhost:8080/api/v1
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-dev-internal-api-token-please-change-0123456789}
+    depends_on: [api]
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+  redisdata:

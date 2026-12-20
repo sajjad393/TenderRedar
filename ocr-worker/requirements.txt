@@ -1,0 +1,11 @@
+# Text extraction sidecar (spec §5.3).
+#
+# pdfplumber is the primary text-layer engine; pypdf is the fallback for images
+# built without it. pytesseract/pdf2image wrap the *system* binaries tesseract
+# and poppler — installing these Python packages without the binaries gives you
+# an honest "unavailable", not silent garbage.
+pdfplumber==0.11.4
+pypdf==6.1.1
+pytesseract==0.3.13
+pdf2image==1.17.0
+Pillow==11.3.0

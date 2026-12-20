@@ -1,0 +1,16 @@
+{
+  "file": "nust_listing_2026_12_19.html",
+  "source": "nust",
+  "origin": "https://nust.edu.pk/tender/tenders-at-nust-campus-quetta/",
+  "captured_at": "2026-12-19T19:24:05Z",
+  "raw_sha256": "aace3e646fe18d7ea9b680aabcdb819b81b065995d743a24159b0bda1e2a8035",
+  "raw_bytes": 86551,
+  "written_bytes": 86571,
+  "scrubbed": true,
+  "scrub": {
+    "emails": 0,
+    "phones": 4,
+    "cnics": 0,
+    "names": 0
+  }
+}

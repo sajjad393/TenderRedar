@@ -1,0 +1,43 @@
+# secrets
+.env
+*.pem
+*.key
+
+# local data — never commit scraped documents or dumps
+data/
+backups/
+
+# go
+backend/tmp/
+*.test
+
+# audit output — regenerate with `make a11y` / `make lighthouse`
+web/e2e/a11y/
+web/e2e/lighthouse/
+web/e2e/screenshots/
+tools/node_modules/
+
+# node / next
+node_modules/
+.next/
+out/
+dist/
+coverage/
+
+# binaries
+backend/bin/
+*.exe
+
+# local logs and dumps
+*.log
+/tmp/
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# stray build output (bin/ is the intended home for binaries)
+backend/api
+backend/worker
+*.tsbuildinfo

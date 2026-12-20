@@ -1,0 +1,13 @@
+{
+  "name": "tenderradar-audit-tools",
+  "private": true,
+  "description": "Dev-only audit tooling (Lighthouse, axe-core). Not a runtime dependency of the app.",
+  "scripts": {
+    "a11y": "python3 ../web/e2e/a11y.py",
+    "lighthouse": "python3 ../web/e2e/lighthouse.py"
+  },
+  "dependencies": {
+    "axe-core": "^4.10.2",
+    "lighthouse": "^12.3.0"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "file": "cda_listing_2026_12_19.html",
+  "source": "cda",
+  "origin": "file:///tmp/cda_trimmed.html",
+  "captured_at": "2026-12-19T19:23:59Z",
+  "raw_sha256": "22d15a7f51e5ab8733a68c931cf6384967a66a73e286a2669f28da664eb0a7a6",
+  "raw_bytes": 10741,
+  "written_bytes": 10741,
+  "scrubbed": true,
+  "scrub": {
+    "emails": 0,
+    "phones": 0,
+    "cnics": 0,
+    "names": 0
+  }
+}
