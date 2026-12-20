@@ -82,6 +82,19 @@ func newFixture(t *testing.T, allowCopy bool) *fixture {
 	suffix := time.Now().UnixNano()
 	slug := "docs-test-" + itoa(suffix)
 
+	// The fixture brings its own legal reviewer. Relying on "whichever user
+	// exists" made this package pass only when another package had already
+	// created a user in the shared test database: on a clean database (CI, or
+	// this package run alone) tender_sources.legal_reviewed_by was NULL and the
+	// sources_legal_requires_review constraint rejected the insert.
+	var reviewerID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO users (email, password_hash, full_name, role, email_verified_at)
+		VALUES ($1, 'x', 'Docs Test Reviewer', 'reviewer', now()) RETURNING id::text`,
+		"docs-reviewer-"+itoa(suffix)+"@example.test").Scan(&reviewerID); err != nil {
+		t.Fatalf("insert reviewer: %v", err)
+	}
+
 	// Ardent test rows: org -> source -> tender, all namespaced so reruns do not
 	// collide with the seeded CDA/NUST data.
 	var orgID string
@@ -100,10 +113,10 @@ func newFixture(t *testing.T, allowCopy bool) *fixture {
 			 legal_review_status, legal_reviewed_at, legal_reviewed_by,
 			 allow_document_copy, is_enabled)
 		VALUES ($1, $2, 'https://www.cda.gov.pk', 'https://www.cda.gov.pk/tenders',
-		        'federal', 'public_html', 'approved', now(),
-		        (SELECT id FROM users ORDER BY created_at LIMIT 1), $3, true)
+		        'federal', 'public_html', 'approved', now(), $4, $3, true)
 		RETURNING id::text`,
-		"doctest"+itoa(suffix%1000000), "Docs Test Source "+itoa(suffix), allowCopy).Scan(&sourceID); err != nil {
+		"doctest"+itoa(suffix%1000000), "Docs Test Source "+itoa(suffix), allowCopy,
+		reviewerID).Scan(&sourceID); err != nil {
 		t.Fatalf("insert source: %v", err)
 	}
 	var tenderID, code string
@@ -129,6 +142,7 @@ func newFixture(t *testing.T, allowCopy bool) *fixture {
 		_, _ = pool.Exec(c, `DELETE FROM tenders WHERE id = $1`, tenderID)
 		_, _ = pool.Exec(c, `DELETE FROM tender_sources WHERE id = $1`, sourceID)
 		_, _ = pool.Exec(c, `DELETE FROM organizations WHERE id = $1`, orgID)
+		_, _ = pool.Exec(c, `DELETE FROM users WHERE id = $1`, reviewerID)
 	})
 
 	store, err := storage.NewLocal(filepath.Join(t.TempDir(), "storage"),
