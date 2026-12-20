@@ -15,6 +15,11 @@
 # Environment:
 #   TEST_DATABASE_ADMIN_URL  privilege to create databases
 #                            (default: postgres://tenderradar@/postgres?host=/tmp/pgsock&port=55432)
+#   TEST_DATABASE_APP_URL    connection string for the application role, with
+#                            {db} standing in for the throwaway database name.
+#                            Set this when Postgres is reachable over TCP (CI, a
+#                            service container) instead of the local socket.
+#                            e.g. postgres://tenderradar_app:pw@127.0.0.1:5432/{db}
 #   KEEP_TEST_DB=1           leave the database behind for inspection
 set -euo pipefail
 
@@ -49,7 +54,9 @@ psql "$ADMIN_URL" -q -v ON_ERROR_STOP=1 -c "CREATE DATABASE $DB_NAME"
 # does too.
 # psql -d replaces the whole connection string, so the target database is
 # swapped inside the URL instead: the socket directory and port must survive.
-DB_URL="$(printf '%s' "$ADMIN_URL" | sed -E "s#@/[^?]*#@/$DB_NAME#")"
+# Replace only the database name, keeping scheme, credentials, host, port and
+# socket parameters: scheme://[user[:pw]@]host[:port]/<db>[?opts]
+DB_URL="$(printf '%s' "$ADMIN_URL" | sed -E "s#(://([^@/]*@)?[^/]*/)[^?]*#\1$DB_NAME#")"
 
 say "applying migrations"
 for f in migrations/*.sql; do
@@ -70,7 +77,11 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO tenderradar_app;
 SQL
 
-export TEST_DATABASE_URL="${APP_URL_BASE}${DB_NAME}?host=/tmp/pgsock&port=55432&user=tenderradar_app"
+if [[ -n "${TEST_DATABASE_APP_URL:-}" ]]; then
+  export TEST_DATABASE_URL="${TEST_DATABASE_APP_URL//\{db\}/$DB_NAME}"
+else
+  export TEST_DATABASE_URL="${APP_URL_BASE}${DB_NAME}?host=/tmp/pgsock&port=55432&user=tenderradar_app"
+fi
 export REDIS_URL="${REDIS_URL:-redis://127.0.0.1:6379/0}"
 say "TEST_DATABASE_URL=$TEST_DATABASE_URL"
 say "running go test ${*:-./...}"

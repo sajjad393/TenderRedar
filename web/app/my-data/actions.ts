@@ -219,6 +219,18 @@ export async function exportData(formData: FormData): Promise<void> {
     redirect(`/api/export-download/${res.id}`)
   } catch (err) {
     if (err instanceof Error && err.message === 'NEXT_REDIRECT') throw err
+    const message = err instanceof Error ? err.message : ''
+    // 422 export_too_large: the filters match more rows than one file may hold.
+    // Tell the user how many matched and send them back to narrow it, instead of
+    // handing them a truncated file that looks complete.
+    if (message.startsWith('422')) {
+      const matched = /"matched"\s*:\s*(\d+)/.exec(message)?.[1]
+      const max = /"max_rows"\s*:\s*(\d+)/.exec(message)?.[1]
+      const q = new URLSearchParams({ export: 'too_large' })
+      if (matched) q.set('matched', matched)
+      if (max) q.set('max', max)
+      redirect(`${back}${back.includes('?') ? '&' : '?'}${q.toString()}`)
+    }
     redirect(`${back}?export=failed`)
   }
 }

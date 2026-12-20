@@ -90,8 +90,11 @@ type Job struct {
 	RecordsSkipped int        `json:"records_skipped"`
 	RecordsFailed  int        `json:"records_failed"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
-	Metadata       []byte     `json:"metadata,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
+	// RetryAt is read by FinishJob only: when the next attempt becomes due.
+	// Listing paths do not scan it, so history stays a plain status.
+	RetryAt   *time.Time `json:"retry_at,omitempty"`
+	Metadata  []byte     `json:"metadata,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
 }
 
 // JobLog is one line of a job's history.
@@ -567,15 +570,25 @@ func (s *Store) CreateJob(ctx context.Context, siteID, targetID, userID, trigger
 func (s *Store) DueJobs(ctx context.Context, limit int) ([]Job, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT j.id::text, j.site_id::text, j.target_id::text, j.triggered_by::text, j.status::text,
-		       j.attempt, j.config_version, j.pages_fetched, j.records_seen, j.records_created,
+		       -- The attempt this run *will* be, matching what ClaimJob writes:
+		       -- a first run is attempt 1, and claiming a retry bumps the count.
+		       CASE WHEN j.status = 'retrying' THEN j.attempt + 1 ELSE j.attempt END,
+		       j.config_version, j.pages_fetched, j.records_seen, j.records_created,
 		       j.records_updated, j.records_skipped, j.records_failed,
 		       COALESCE(j.error_message,''), j.created_at, w.name, t.url
 		FROM web_jobs j
 		JOIN web_sites w ON w.id = j.site_id
 		JOIN web_site_targets t ON t.id = j.target_id
-		WHERE j.status = 'queued'
-		  AND w.status = 'active'
+		WHERE w.status = 'active'
 		  AND t.is_active
+		  AND (
+		        j.status = 'queued'
+		     -- A retry only becomes visible when its backoff has elapsed: the
+		     -- row stays 'retrying' in the meantime, so the history shows why
+		     -- nothing ran instead of a job that silently vanished.
+		     OR (j.status = 'retrying' AND j.next_attempt_at IS NOT NULL
+		         AND j.next_attempt_at <= NOW())
+		  )
 		ORDER BY j.created_at ASC
 		LIMIT $1`, limit)
 	if err != nil {
@@ -599,8 +612,14 @@ func (s *Store) DueJobs(ctx context.Context, limit int) ([]Job, error) {
 // same time cannot both win: the UPDATE is the lock.
 func (s *Store) ClaimJob(ctx context.Context, jobID string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE web_jobs SET status = 'running', started_at = NOW()
-		WHERE id = $1::uuid AND status = 'queued'`, jobID)
+		UPDATE web_jobs SET
+			status = 'running',
+			started_at = NOW(),
+			-- SET expressions see the old row, so this counts the previous
+			-- attempt exactly once, at the moment the retry is claimed.
+			attempt = CASE WHEN status = 'retrying' THEN attempt + 1 ELSE attempt END,
+			next_attempt_at = NULL
+		WHERE id = $1::uuid AND status IN ('queued', 'retrying')`, jobID)
 	if err != nil {
 		return false, err
 	}
@@ -614,18 +633,36 @@ func (s *Store) FinishJob(ctx context.Context, jobID string, j Job, meta []byte)
 	if status == "" {
 		status = "completed"
 	}
+	// A job with a retry time is not finished: it goes back to 'retrying' with
+	// finished_at cleared, so the run is neither counted as an outcome nor lost
+	// from the due queue.
+	if j.RetryAt != nil {
+		status = "retrying"
+	}
+	var finishedAt *time.Time
+	if j.RetryAt == nil {
+		t := time.Now()
+		finishedAt = &t
+	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE web_jobs SET
-			status = $2::web_job_status, finished_at = NOW(),
+			status = $2::web_job_status, finished_at = $11,
 			pages_fetched = $3, records_seen = $4, records_created = $5, records_updated = $6,
 			records_skipped = $7, records_failed = $8, error_message = NULLIF($9,''),
-			metadata = COALESCE($10::jsonb, metadata)
+			metadata = COALESCE($10::jsonb, metadata),
+			next_attempt_at = $12
 		WHERE id = $1::uuid`, jobID, status, j.PagesFetched, j.RecordsSeen, j.RecordsCreated,
-		j.RecordsUpdated, j.RecordsSkipped, j.RecordsFailed, j.ErrorMessage, meta)
+		j.RecordsUpdated, j.RecordsSkipped, j.RecordsFailed, j.ErrorMessage, meta,
+		finishedAt, j.RetryAt)
 	if err != nil {
 		return err
 	}
 	// Site health follows the job.
+	if j.RetryAt != nil {
+		// A retry is not an outcome: leave the site's failure streak and the
+		// poll schedule alone until the last attempt has actually failed.
+		return nil
+	}
 	healthy := status == "completed" || status == "partial_success"
 	_, err = s.pool.Exec(ctx, `
 		UPDATE web_sites SET

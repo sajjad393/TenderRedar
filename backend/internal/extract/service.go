@@ -3,6 +3,7 @@ package extract
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -395,8 +396,22 @@ func (s *Service) runJob(ctx context.Context, job Job) {
 		msg = "page fetched but no records were extracted"
 	}
 
+	// Transport failure with attempts left: schedule a retry instead of asking a
+	// human to press Run now.
+	var retryAt *time.Time
+	if status == "failed" && isTransient(runErr) && !isCancelled(runErr) && job.Attempt < maxJobAttempts {
+		wait := retryBackoff(job.Attempt)
+		at := s.Now().Add(wait)
+		retryAt = &at
+		msg = fmt.Sprintf("%s (attempt %d of %d; retrying at %s)",
+			strings.TrimSpace(msg), job.Attempt, maxJobAttempts, at.UTC().Format(time.RFC3339))
+		logger.Info("extraction job will retry",
+			"job", job.ID, "attempt", job.Attempt, "in", wait.String(), "err", runErr)
+	}
+
 	meta, _ := json.Marshal(map[string]any{
 		"warnings": res.Warnings, "pages": res.Pages, "cancelled": res.Cancelled,
+		"retry_at": retryAt,
 	})
 	if err := s.Store.FinishJob(ctx, job.ID, Job{
 		Status:         status,
@@ -407,6 +422,7 @@ func (s *Service) runJob(ctx context.Context, job Job) {
 		RecordsSkipped: res.Skipped,
 		RecordsFailed:  res.Failed,
 		ErrorMessage:   msg,
+		RetryAt:        retryAt,
 	}, meta); err != nil {
 		logger.Error("could not record job result", "job", job.ID, "err", err)
 	}
@@ -419,6 +435,43 @@ func (s *Service) finishFailed(ctx context.Context, job Job, msg string, logger 
 	logger.Error("extraction job failed to start", "job", job.ID, "err", msg)
 	_ = s.Store.FinishJob(ctx, job.ID, Job{Status: "failed", ErrorMessage: msg}, nil)
 	s.Store.AppendLog(ctx, job.ID, "error", msg)
+}
+
+// isTransient decides whether a failed run is worth repeating unattended.
+// A page we cannot parse, a URL outside the registered domain or a JS-only page
+// will fail identically forever, so those are left for a human; timeouts,
+// connection errors and 5xx responses usually clear on their own.
+func isTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrNeedsRenderer) ||
+		errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoItems) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, permanent := range []string{
+		"robots", "blocked", "disallowed", "captcha", "no records", "unauthorized",
+		"forbidden", "not found", "http 4", "status 4", "invalid",
+	} {
+		if strings.Contains(msg, permanent) {
+			return false
+		}
+	}
+	for _, transient := range []string{
+		"timeout", "timed out", "deadline exceeded", "connection reset", "connection refused",
+		"no such host", "temporary failure", "eof", "broken pipe", "http 5", "status 5",
+		"too many requests", "http 429",
+	} {
+		if strings.Contains(msg, transient) {
+			return true
+		}
+	}
+	var netErr interface{ Timeout() bool }
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	return false
 }
 
 func isCancelled(err error) bool {
@@ -454,8 +507,61 @@ type ExportRequest struct {
 	Limit int `json:"-"`
 }
 
-// maxExportRows is a hard ceiling for one file.
+// maxExportRows is a hard ceiling for one file, so one click cannot fill the
+// disk.
 const maxExportRows = 20000
+
+// ErrExportTooLarge reports that the filters matched more rows than a single
+// file may hold. Returning an error instead of quietly shipping the first 20 000
+// rows is the point: a truncated tender list looks complete and somebody bids on
+// the wrong data.
+var ErrExportTooLarge = errors.New("extract: export too large")
+
+// ExportTooLargeError carries the numbers the UI needs to say how far over the
+// line the request was.
+type ExportTooLargeError struct {
+	Matched int
+	MaxRows int
+}
+
+func (e *ExportTooLargeError) Error() string {
+	return fmt.Sprintf(
+		"%v: %d records match these filters but one file holds at most %d — narrow your filters (pick a site, a category, a status or a record selection) and export again",
+		ErrExportTooLarge, e.Matched, e.MaxRows)
+}
+
+func (e *ExportTooLargeError) Unwrap() error { return ErrExportTooLarge }
+
+// Retry policy for a failed extraction job.
+//
+// Only *transport* failures are retried — a timeout, a 5xx, a connection reset.
+// A page that fetched perfectly and produced zero records is a configuration
+// error: retrying it would hammer somebody else's server every couple of minutes
+// to no purpose, and would hide the fact that a human has to fix a selector.
+const (
+	maxJobAttempts = 3
+	retryBaseDelay = 2 * time.Minute
+	retryMaxDelay  = 30 * time.Minute
+)
+
+// retryBackoff is the wait before attempt n+1: 2, 4, 8 … capped at 30 minutes.
+// Attempt 1 has just failed, so the exponent is (attempt - 1).
+func retryBackoff(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	d := retryBaseDelay
+	for i := 1; i < attempt; i++ {
+		d *= 2
+		if d >= retryMaxDelay {
+			return retryMaxDelay
+		}
+	}
+	if d > retryMaxDelay {
+		d = retryMaxDelay
+	}
+	return d
+}
 
 // Export builds the requested file, stores it, and records the export.
 func (s *Service) Export(ctx context.Context, ownerID string, req ExportRequest) (Export, error) {
@@ -485,6 +591,9 @@ func (s *Service) Export(ctx context.Context, ownerID string, req ExportRequest)
 	rows, total, err := s.collectRows(ctx, ownerID, req, limit)
 	if err != nil {
 		return Export{}, err
+	}
+	if total > limit {
+		return Export{}, &ExportTooLargeError{Matched: total, MaxRows: limit}
 	}
 
 	now := s.Now().UTC()

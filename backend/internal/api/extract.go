@@ -72,7 +72,16 @@ func (s *Server) MountExtract(r chi.Router) {
 // ---------------------------------------------------------------------------
 
 func (s *Server) writeExtractError(w http.ResponseWriter, err error) {
+	var tooLarge *extract.ExportTooLargeError
 	switch {
+	case errors.As(err, &tooLarge):
+		// 422, not 500: the request is well-formed, the filters are just too broad.
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":    "export_too_large",
+			"reason":   reasonOf(err, extract.ErrExportTooLarge),
+			"matched":  tooLarge.Matched,
+			"max_rows": tooLarge.MaxRows,
+		})
 	case errors.Is(err, extract.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 	case errors.Is(err, extract.ErrForbidden):

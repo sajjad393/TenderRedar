@@ -1,0 +1,160 @@
+name: CI
+
+# What this guards: the backend suite needs a real Postgres (the integration
+# tests write rows and the migrations are exercised from scratch every run), and
+# the web app needs a type-check plus a production build. Both run on every push
+# to main and on every pull request, so a red badge means the thing is actually
+# broken rather than "not run yet" (report §7 and TODO phase 12).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26'
+  NODE_VERSION: '20'
+  # Credentials are throwaway values for the service containers; nothing here
+  # talks to production.
+  PG_PASSWORD: ci_pg_password
+
+jobs:
+  backend:
+    name: Backend (build, vet, tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tenderradar
+          POSTGRES_PASSWORD: ci_pg_password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tenderradar"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Install psql client
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+
+      # The suite runs as tenderradar_app: the application role has no DDL rights,
+      # so a test that quietly depends on being superuser fails here instead of in
+      # production. scripts/test_db.sh creates the throwaway database and applies
+      # every migration and the seed.
+      - name: Create application role
+        env:
+          PGPASSWORD: ${{ env.PG_PASSWORD }}
+        run: |
+          psql "postgres://tenderradar:${PG_PASSWORD}@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 <<SQL
+          DO \$\$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tenderradar_app') THEN
+              CREATE ROLE tenderradar_app LOGIN PASSWORD '${PG_PASSWORD}';
+            END IF;
+          END \$\$;
+          SQL
+
+      - name: go build
+        working-directory: backend
+        run: go build ./...
+
+      - name: go vet
+        working-directory: backend
+        run: go vet ./...
+
+      - name: gofmt check
+        working-directory: backend
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt'd:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Backend test suite (throwaway database)
+        working-directory: backend
+        env:
+          TEST_DATABASE_ADMIN_URL: postgres://tenderradar:ci_pg_password@127.0.0.1:5432/postgres
+          TEST_DATABASE_APP_URL: postgres://tenderradar_app:ci_pg_password@127.0.0.1:5432/{db}
+          REDIS_URL: redis://127.0.0.1:6379/0
+        run: ./scripts/test_db.sh ./...
+
+      - name: Extraction, export and admin tests
+        working-directory: backend
+        env:
+          TEST_DATABASE_ADMIN_URL: postgres://tenderradar:ci_pg_password@127.0.0.1:5432/postgres
+          TEST_DATABASE_APP_URL: postgres://tenderradar_app:ci_pg_password@127.0.0.1:5432/{db}
+          REDIS_URL: redis://127.0.0.1:6379/0
+        run: ./scripts/test_db.sh ./internal/extract/ ./internal/export/ ./internal/admin/
+
+  web:
+    name: Web (type-check, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Type-check
+        working-directory: web
+        run: npx tsc --noEmit
+
+      # Pages are force-dynamic, so the build needs no API or database: it proves
+      # the app compiles and the routes resolve, which is what regressed before.
+      - name: Production build
+        working-directory: web
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+
+  compose:
+    name: Compose files parse
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Both compose files use `env_file: .env`, which is gitignored by design.
+      # The template is enough for a syntax pass, and nothing is started.
+      - name: Prepare env file
+        run: cp .env.example .env
+
+      - name: Validate docker compose configuration
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.prod.yml config --quiet

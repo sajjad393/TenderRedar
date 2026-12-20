@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tenderradar/backend/internal/config"
+	"github.com/tenderradar/backend/internal/extract"
 )
 
 type fakePinger struct{ err error }
@@ -118,5 +120,33 @@ func TestCORSPreflight(t *testing.T) {
 	rec = do(t, h, http.MethodGet, "/api/v1/ping", map[string]string{"Origin": "https://evil.example"})
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Fatalf("disallowed origin was allowed: %q", got)
+	}
+}
+
+// TestExportTooLargeMapsToUnprocessable pins the contract the panel relies on:
+// an over-cap export is a 422 with the numbers attached, never a 500 and never a
+// quiet success.
+func TestExportTooLargeMapsToUnprocessable(t *testing.T) {
+	s := testServer(fakePinger{})
+	rec := httptest.NewRecorder()
+	s.writeExtractError(rec, &extract.ExportTooLargeError{Matched: 34081, MaxRows: 20000})
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", rec.Code)
+	}
+	var body struct {
+		Error   string `json:"error"`
+		Reason  string `json:"reason"`
+		Matched int    `json:"matched"`
+		MaxRows int    `json:"max_rows"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v (body %s)", err, rec.Body.String())
+	}
+	if body.Error != "export_too_large" || body.Matched != 34081 || body.MaxRows != 20000 {
+		t.Fatalf("unexpected body: %s", rec.Body.String())
+	}
+	if !strings.Contains(body.Reason, "narrow your filters") {
+		t.Fatalf("the reason must tell the user what to do: %q", body.Reason)
 	}
 }

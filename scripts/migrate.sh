@@ -50,6 +50,7 @@ if [[ "${1:-}" == "--baseline" ]]; then
         ["0008_scheduler.sql"]="public.source_sync_logs"
         ["0009_alerts.sql"]="public.notification_deliveries"
         ["0010_universal.sql"]="public.web_sites"
+        ["0011_job_retry.sql"]="public.web_jobs"
     )
     for f in "${files[@]}"; do
         name="$(basename "$f")"

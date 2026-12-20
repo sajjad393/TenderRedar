@@ -199,8 +199,8 @@ These are **not** done, and the platform should not be described as if they were
 | 2 | **PDF sources without a text layer** | `Fetcher.PDF` is a seam. Scanned PDFs need the OCR sidecar wired to it; today they fail with "pdf text extraction is not configured" |
 | 3 | **CAPTCHA / login / paywalled pages** | Never attempted, by design. Such sites fail and are reported; there is no bypass anywhere in the code |
 | 4 | **Robots.txt semantics for subscriber sites** | `respect_robots` is stored and passed to `sources.Client`, which enforces the *operator* policy. A per-site robots refusal that marks the site `blocked` and tells the owner why is not implemented |
-| 5 | **Export row cap** | `ExportRequest.Limit` exists but the API does not set it; a very large dataset will be streamed into memory. A documented cap (e.g. 50 000 rows) plus a "narrow your filters" response is required before this is offered at scale |
-| 6 | **Scheduled retry/backoff for extraction jobs** | `retrying` exists in the enum and `attempt` is tracked, but a failed job is not automatically retried with backoff; an operator or the owner must press Run again |
+| 5 | ~~Export row cap~~ **Done (batch 2)** | `maxExportRows = 20000` is enforced in `Service.Export`. Over the cap the request is refused with `ExportTooLargeError` → HTTP **422 `export_too_large`** carrying `matched` and `max_rows`; no file and no `web_exports` row are created, because a truncated tender list that looks complete is worse than a refusal. The panel turns that into a "narrow your filters" callout on the site page. Tested in `export_cap_test.go` and `internal/api/api_test.go` |
+| 6 | ~~Scheduled retry/backoff for extraction jobs~~ **Done (batch 2)** | Migration `0011_job_retry.sql` adds `web_jobs.next_attempt_at` (partial index on due retries). A *transport* failure (timeout, connection reset, 5xx, 429) is rescheduled 2 → 4 → 8 … min (capped 30) up to 3 attempts; then it is final and only then does the site's failure streak move. A zero-record run, a config error (`ErrInvalid`) and a JS-only page (`ErrNeedsRenderer`) are **never** retried — they are a human's job, and retrying them would hammer the source. Tested in `retry_unit_test.go` and `retry_integration_test.go` |
 | 7 | **Per-site concurrency limits** | One job per target (guaranteed by the `ClaimJob` lease), but there is no global cap on how many sites one worker crawls per pass beyond `RunQueued(ctx, 5)` |
 | 8 | **Document/attachment extraction from extracted records** | A tender's attachments are only queued for records that reach the tender pipeline; extracted non-tender records do not fetch their links |
 | 9 | **Dedup across sites** | Records are de-duplicated within a site (canonical URL + content hash). The same flat listed on two different portals is stored twice |
@@ -209,6 +209,12 @@ These are **not** done, and the platform should not be described as if they were
 | 12 | **One flaky test under parallel packages** | `go test ./...` runs packages concurrently against one database; `internal/notify` failed twice in that mode ("0 digests queued", a `saved_tenders` FK error) and passes alone and on re-run. It is a pre-existing shared-database race, not a regression — but it is real, and `-p 1` (or a database per package) is the fix |
 
 ---
+
+### Batch 2 (after the first delivery)
+
+- **CI**: `.github/workflows/ci.yml` — three jobs on every push/PR: backend (`go build`, `go vet`, `gofmt`, full suite against a `postgres:16` + `redis:7` service container via `scripts/test_db.sh`, then the documented `make extract-test` set), web (`npm ci`, `tsc --noEmit`, `next build`), and a compose syntax pass. `scripts/test_db.sh` gained `TEST_DATABASE_APP_URL` (with `{db}`) so it can drive a TCP Postgres as well as the local socket, and its database-name rewrite now keeps scheme, credentials and host intact.
+- **Export cap** and **automatic retry/backoff**: see rows 5 and 6 above.
+- Live proof of the retry path on the real stack: a target pointed at a closed port produced `TLS handshake timeout` → job `retrying` with `next_attempt_at = +2m` and "attempt 1 of 3" in `error_message`; forced due, it ran again at `+4m` (attempt 2), and the third attempt landed `failed` with `finished_at` set and the site's `consecutive_failures` at 1.
 
 ## 8. How to run it
 

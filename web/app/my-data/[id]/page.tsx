@@ -34,7 +34,15 @@ export default async function SitePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>
-  searchParams: Promise<{ q?: string; category?: string; page?: string; sort?: string }>
+  searchParams: Promise<{
+    q?: string
+    category?: string
+    page?: string
+    sort?: string
+    export?: string
+    matched?: string
+    max?: string
+  }>
 }) {
   const { id } = await params
   const sp = await searchParams
@@ -110,6 +118,29 @@ export default async function SitePage({
           <SiteControls siteId={site.id} status={site.status} />
         </div>
       </div>
+
+      {sp.export === 'too_large' ? (
+        <div className="callout warn" role="alert">
+          <strong>That export is too large.</strong>{' '}
+          {sp.matched ? (
+            <>
+              {Number(sp.matched).toLocaleString('en-GB')} records match these filters, but one file
+              holds at most {sp.max ? Number(sp.max).toLocaleString('en-GB') : '20,000'}.
+            </>
+          ) : (
+            <>More records match these filters than a single file can hold.</>
+          )}{' '}
+          Narrow your filters — add a search term or a category above, or export one site at a time —
+          and try again. Nothing was generated, so you are not looking at a partial file.
+        </div>
+      ) : null}
+
+      {sp.export === 'failed' ? (
+        <div className="callout warn" role="alert">
+          <strong>The export could not be generated.</strong> Try a different format, or narrow the
+          filters. If it keeps failing, the job history below may show why.
+        </div>
+      ) : null}
 
       {site.last_error ? (
         <div className="callout warn" role="status">

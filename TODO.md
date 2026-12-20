@@ -78,6 +78,17 @@ scripts/{migrate,backup,restore}.sh
 
 ## 0n. Verification log — universal extraction platform (2026-12-20)
 
+### 0n.1 Follow-up batch — CI, export cap, automatic retry (2026-12-20)
+
+Three items from `docs/UPGRADE-REPORT.md` §7 were closed, with tests and a live check each.
+
+| Item | What changed | Evidence |
+|---|---|---|
+| §7.5 export row cap | `Service.Export` refuses a request whose filters match more than `maxExportRows` (20 000) instead of silently truncating; `ExportTooLargeError` → HTTP 422 `export_too_large` with `matched`/`max_rows`; the site page renders a "narrow your filters" callout | `export_cap_test.go` (refusal creates no `web_exports` row; an at-cap export still produces a file), `TestExportTooLargeMapsToUnprocessable`, Playwright check of the banner: "34,081 records match these filters, but one file holds at most 20,000" |
+| §7.6 automatic retry | `0011_job_retry.sql` (`next_attempt_at` + partial index); transport failures retried 2/4/8 min (cap 30) up to 3 attempts, `attempt` bumped at claim time, `finished_at` cleared while a retry is pending; zero-record runs, config errors and JS-only pages are never retried; a retry does not move the site's failure streak until the last attempt fails | `retry_unit_test.go` (schedule + transient/permanent classification), `retry_integration_test.go` (full lifecycle, no duplicate job from the scheduler), live worker run: `retrying` @+2m → `retrying` @+4m → `failed`, `consecutive_failures=1` |
+| §12.2 CI | `.github/workflows/ci.yml`: backend (build, vet, gofmt, throwaway-DB suite on `postgres:16`/`redis:7` services, `make extract-test` packages), web (`npm ci`, `tsc --noEmit`, `next build`), compose syntax. `scripts/test_db.sh` gained `TEST_DATABASE_APP_URL` + a database-name rewrite that keeps scheme/credentials/host, so it works over TCP as well as the local socket | `./scripts/test_db.sh ./...` → 18 packages ok; `make extract-test` → ok extract/export/admin; `next build` clean; `tsc --noEmit` clean; smoke PASS 13.3 s |
+
+
 Phase 11 (the upgrade in `docs/UPGRADE-AUDIT.md`) is delivered: the tender product is untouched,
 and a subscriber-facing extraction platform was added on top of the components that already
 existed. The full account is `docs/UPGRADE-REPORT.md`; this is the log entry.
@@ -547,7 +558,7 @@ Integration bugs found by wiring the UI to the API:
 ## Phase 12 — Ops, deploy, observability
 
 - [ ] 12.1 Staging environment with a **separate** Postgres + storage root (never a `staging` schema on prod).
-- [ ] 12.2 CI (GitHub Actions): `go vet`/`test`, migration run against service Postgres, `next build`, `docker build`, OpenAPI check, `golangci-lint`.
+- [ ] 12.2 CI (GitHub Actions): `go vet`/`test`, migration run against service Postgres, `next build`, `docker build`, OpenAPI check, `golangci-lint`. **Partly done (batch 2):** `.github/workflows/ci.yml` runs `go build`, `go vet`, a `gofmt` gate, the full suite against a `postgres:16` + `redis:7` service container through `scripts/test_db.sh` (migrations + seed applied from scratch every run, connecting as the unprivileged `tenderradar_app`), the `make extract-test` package set, `npm ci` + `tsc --noEmit` + `next build`, and `docker compose config` for both compose files. Still open: `docker build` of the three images, `golangci-lint`, and dependency/image scanning (12.x below).
 - [ ] 12.3 Deploy script/runbook; zero-downtime order (migrate → api → worker → web).
 - [ ] 12.4 Backup **off-host** sync (`rsync`/`rclone` of `data/backups`) + calendar reminder for the monthly restore drill. *(ADR-0002 risk #1.)*
 - [ ] 12.5 Alerts: source failures ≥5, no successful sync in 2× interval, disk ≥80%, review backlog > 50, 5xx rate, p95 latency, `pg_stat_statements` top-5 slow queries.
