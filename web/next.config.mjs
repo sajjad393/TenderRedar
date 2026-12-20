@@ -1,7 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Standalone output keeps the runtime image small (only the server + traced deps)
-  output: 'standalone',
+  // Standalone output keeps the runtime image small (only the server + traced
+  // deps). Vercel builds its own output and does not want a standalone bundle,
+  // so it is skipped there — `process.env.VERCEL` is set by the platform.
+  ...(process.env.VERCEL ? {} : { output: 'standalone' }),
   reactStrictMode: true,
   poweredByHeader: false,
   // Metadata for a tender is generated from the tender, so it resolves while the

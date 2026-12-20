@@ -1,0 +1,81 @@
+# ---------------------------------------------------------------------------
+# Fly.io — the Go api and worker, one image, two process groups.
+#
+#   fly launch --no-deploy --copy-config --name tenderradar --region sin
+#   fly volumes create tr_storage --size 3 --region sin
+#   fly secrets import < .env.production      (never commit that file)
+#   fly deploy
+#
+# Two processes, one image: `api` serves HTTP, `worker` runs the scheduler loop.
+# They must share the volume because exports, tender documents and raw snapshots
+# are written by the worker and read back through the API.
+#
+# Region: Singapore is the closest Fly region to Pakistan (Karachi users see
+# roughly 80-110 ms). Move both the app and the volume together if that changes.
+# ---------------------------------------------------------------------------
+app = "tenderradar"
+primary_region = "sin"
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+[build]
+  dockerfile = "backend/Dockerfile"
+  # The build needs the whole backend module, not just cmd/.
+  build-target = "runtime"
+
+[env]
+  ENV = "production"
+  # Never IN development: the container has no ClamAV sidecar by default, so
+  # documents stay unscanned and are not served until one is added (see
+  # docs/DEPLOYMENT.md "Documents and OCR").
+  LOG_LEVEL = "info"
+  TZ = "UTC"
+  STORAGE_ROOT = "/data/storage"
+  PUBLIC_BASE_URL = "https://tenderradar.pk"
+  CORS_ALLOWED_ORIGINS = "https://tenderradar.pk"
+  DB_POOL_MAX_CONNS = "12"
+  STORAGE_MAX_BYTES = "268435456"
+
+[processes]
+  api = "/app/api"
+  worker = "/app/worker"
+
+# Only the api group gets a service, so Fly never health-checks the worker's
+# (non-existent) port. The worker is supervised by Fly's process manager and
+# restarts on exit.
+[[services]]
+  processes = ["api"]
+  protocol = "tcp"
+  internal_port = 8080
+  min_machines_running = 1
+  auto_start_machines = true
+  auto_stop_machines = false   # auto-stop would kill in-flight extractions
+
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+    force_https = true
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls", "http"]
+
+  [[services.http_checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "get"
+    path = "/health"
+
+  # /ready checks Postgres; a failing readiness must not restart a process that
+  # is merely waiting for the database, so it is not wired to a Fly check.
+
+[[mounts]]
+  source = "tr_storage"
+  destination = "/data/storage"
+  processes = ["api", "worker"]
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
+  processes = ["api", "worker"]
