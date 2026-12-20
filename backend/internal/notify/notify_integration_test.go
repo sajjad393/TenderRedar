@@ -65,6 +65,69 @@ func makeUser(t *testing.T, pool *pgxpool.Pool) (userID, email string) {
 	return userID, email
 }
 
+// seedTender inserts a published tender that belongs to *this* test, in a known
+// city, and deletes it afterwards.
+//
+// The first version of these tests anchored on "the newest published tender in
+// the database". That reads well and flakes in CI: `go test ./...` shares one
+// database across packages, so another package's cleanup can delete the anchor
+// between the SELECT and the assertion — which is exactly what happened on the
+// run that printed "a city-wide alert for Rawalpindi matched nothing". A fixture
+// a test owns cannot be deleted by a test it has never met.
+func seedTender(t *testing.T, pool *pgxpool.Pool, city string) (tenderID, title string) {
+	t.Helper()
+	ctx := context.Background()
+	suffix := time.Now().UnixNano()
+	title = fmt.Sprintf("Supply of water filtration plants %d", suffix)
+
+	// manual_import only needs a review timestamp, not a named reviewer (the
+	// constraint exempts it from legal_reviewed_by), which keeps this fixture out
+	// of the operator's approval workflow.
+	var sourceID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tender_sources
+			(code, name, base_url, listing_url, jurisdiction, collection_method,
+			 legal_review_status, legal_reviewed_at, allow_document_copy, is_enabled)
+		VALUES ($1, $2, 'https://www.cda.gov.pk', 'https://www.cda.gov.pk/tenders',
+		        'federal', 'manual_import', 'approved', now(), true, true)
+		RETURNING id::text`,
+		fmt.Sprintf("notifytest%d", suffix%1000000), fmt.Sprintf("Notify Test Source %d", suffix)).Scan(&sourceID); err != nil {
+		t.Fatalf("insert source: %v", err)
+	}
+
+	var orgID string
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO organizations (name, slug, organization_type, headquarters_city, v1_approved)
+		VALUES ($1, $2, 'authority', $3::hq_city, TRUE) RETURNING id::text`,
+		fmt.Sprintf("Notify Test Authority %d", suffix), fmt.Sprintf("notify-test-%d", suffix), city).Scan(&orgID); err != nil {
+		t.Fatalf("insert org: %v", err)
+	}
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO tenders
+			(slug, title, organization_id, organization_city, primary_source_id,
+			 publication_date, closing_date, closing_precision, status, notice_type,
+			 original_source_url, content_hash, is_published, in_v1_scope)
+		VALUES ($1, $2, $3, $4::hq_city, $5,
+		        now() - interval '1 day', now() + interval '20 days', 'exact', 'open', 'tender',
+		        'https://www.cda.gov.pk/tenders', $6, true, true)
+		RETURNING id::text`,
+		fmt.Sprintf("notify-test-%d", suffix), title, orgID, city, sourceID,
+		fmt.Sprintf("notifyhash-%d", suffix)).Scan(&tenderID); err != nil {
+		t.Fatalf("insert tender: %v", err)
+	}
+
+	t.Cleanup(func() {
+		c := context.Background()
+		_, _ = pool.Exec(c, `DELETE FROM tender_versions WHERE tender_id = $1`, tenderID)
+		_, _ = pool.Exec(c, `DELETE FROM tender_changes WHERE tender_id = $1`, tenderID)
+		_, _ = pool.Exec(c, `DELETE FROM tenders WHERE id = $1`, tenderID)
+		_, _ = pool.Exec(c, `DELETE FROM tender_sources WHERE id = $1`, sourceID)
+		_, _ = pool.Exec(c, `DELETE FROM organizations WHERE id = $1`, orgID)
+	})
+	return tenderID, title
+}
+
 // TestMatcherFiltersCorreclty is the heart of §9.2: a preference must match on
 // its own criteria and nothing else, and an empty preference must match nothing.
 func TestMatcherFiltersCorrectly(t *testing.T) {
@@ -73,23 +136,9 @@ func TestMatcherFiltersCorrectly(t *testing.T) {
 	ctx := context.Background()
 	userID, _ := makeUser(t, pool)
 
-	// Anchor on a real published tender so the assertions are about the database
-	// the site actually serves.
-	var (
-		wantID, wantCity, wantOrg, wantCat string
-		wantTitle                          string
-	)
-	err := pool.QueryRow(ctx, `
-		SELECT t.id::text, t.organization_city::text, t.organization_id::text,
-		       coalesce(t.category_id::text, ''), t.title
-		FROM tenders t
-		WHERE t.is_published AND t.in_v1_scope AND t.merged_into_id IS NULL
-		  AND t.status <> 'closed'
-		ORDER BY t.publication_date DESC NULLS LAST
-		LIMIT 1`).Scan(&wantID, &wantCity, &wantOrg, &wantCat, &wantTitle)
-	if err != nil {
-		t.Skipf("no published tenders to match against: %v", err)
-	}
+	// A tender this test owns, so a concurrent package cannot delete it mid-test.
+	const wantCity = "Rawalpindi"
+	wantID, wantTitle := seedTender(t, pool, wantCity)
 
 	// Every tender the matcher returns must satisfy the criteria. Matching on
 	// the city is the most reliable because it is a single enum.
@@ -158,8 +207,6 @@ func TestMatcherFiltersCorrectly(t *testing.T) {
 		t.Fatalf("a window that has not happened yet matched %d tenders", len(none))
 	}
 
-	_ = wantOrg
-	_ = wantCat
 }
 
 // TestQueueDueIsIdempotent is the promise that matters most: running the pass
@@ -170,13 +217,12 @@ func TestQueueDueIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	userID, email := makeUser(t, pool)
 
-	var city string
-	if err := pool.QueryRow(ctx, `
-		SELECT organization_city::text FROM tenders
-		WHERE is_published AND status <> 'closed' AND merged_into_id IS NULL
-		LIMIT 1`).Scan(&city); err != nil {
-		t.Skipf("no tenders: %v", err)
-	}
+	// Same reasoning as seedTender: the digest this test expects must come from a
+	// tender the test owns, not from whichever row another package happens to
+	// have left in the shared database.
+	const city = "Islamabad"
+	_, title := seedTender(t, pool, city)
+	_ = title
 
 	if _, err := svc.SavePreferences(ctx, userID, Preference{
 		Cities: []string{city}, Cadence: Daily, IsEnabled: true,
