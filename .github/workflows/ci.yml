@@ -21,7 +21,7 @@ permissions:
 
 env:
   GO_VERSION: '1.26'
-  NODE_VERSION: '20'
+  NODE_VERSION: '26'
   # Credentials are throwaway values for the service containers; nothing here
   # talks to production.
   PG_PASSWORD: ci_pg_password
