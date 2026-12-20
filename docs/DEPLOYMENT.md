@@ -28,6 +28,32 @@ scheduler, extraction passes, document/OCR processing and digest delivery. Neith
 is a function. Vercel Hobby also caps cron at once a day, so "run the worker from
 cron" would leave extraction dead between runs.
 
+## Current state (2026-12-20)
+
+| Piece | Where | Status |
+|---|---|---|
+| Web | Vercel project `tenderradar` (`prj_Mphm1KRCBvUCW2Ds1BUuKFOKdwCm`), root dir `web`, linked to `sajjad393/TenderRedar` | **Deployed, build ready.** Commit `c718271`, Node 26.x |
+| Backend | `fly.toml` in this repo | **Not deployed** — needs a host account (see §2) |
+| Database | — | **Not created.** The Supabase free plan is at its 2-project limit and the paused project cannot be restored through the connected account |
+| Redis | — | **Not created** (Upstash free tier recommended) |
+
+Two things gate the live site right now:
+
+1. **Vercel Deployment Protection** is on for the team, so every URL answers
+   "Protected by Vercel Authentication". Turn it off for this project in
+   *Settings → Deployment Protection → Vercel Authentication → Disable*, or add a
+   custom domain: the team default is `all_except_custom_domains`, so a domain
+   added to the project is public immediately.
+2. **`API_INTERNAL_URL` points at `https://tenderradar.fly.dev/api/v1`**, which
+   does not exist yet. Pages still render (200, empty lists, degraded state)
+   because every API call in a server component is wrapped in a timeout, but
+   nothing has real data until the backend is up.
+
+Vercel build notes learned the hard way: this environment only accepts
+**Node 26.x** (20.x is reported as "invalid or discontinued"), and it refuses to
+build a **vulnerable Next.js** — 15.5.4 is blocked with
+`VULNERABLE_NEXTJS_VERSION`, so the repo pins 15.5.31.
+
 ## 0. Prerequisites
 
 - `flyctl` (or Render/Railway equivalent), `psql` client, `openssl`.
